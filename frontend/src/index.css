@@ -2,7 +2,7 @@
 
 @layer base {
   body {
-    @apply bg-[#0b0f19] text-gray-100 font-sans;
+    @apply bg-[#f4f6fc] text-slate-800 font-sans;
   }
   
   h1, h2, h3, h4, h5, h6 {
@@ -16,42 +16,44 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b0f19;
+  background: #f1f5f9;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: #cbd5e1;
   border-radius: 8px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #94a3b8;
 }
 
-/* Glassmorphism Styles */
+/* Light Surface Styles */
 .glass-panel {
-  background: rgba(21, 28, 44, 0.75);
+  background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
 .glass-card {
-  background: rgba(255, 255, 255, 0.01);
-  border: 1px solid rgba(255, 255, 255, 0.04);
+  background: #ffffff;
+  border: 1px solid rgba(226, 232, 240, 0.9);
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .glass-card:hover {
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
 }
 
 /* Glow Effects */
 .glow-blue {
-  box-shadow: 0 0 40px -5px rgba(34, 88, 197, 0.15);
+  box-shadow: 0 10px 30px -5px rgba(37, 99, 235, 0.08);
 }
 
 .glow-red {
-  box-shadow: 0 0 40px -5px rgba(215, 25, 25, 0.15);
+  box-shadow: 0 10px 30px -5px rgba(220, 38, 38, 0.08);
 }
 
 /* Pulse keyframes for status tracking */

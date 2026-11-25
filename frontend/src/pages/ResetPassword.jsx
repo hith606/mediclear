@@ -39,90 +39,104 @@ const ResetPassword = () => {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-[#0b0f19] px-4">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-primary-900/25 via-[#0b0f19] to-[#0b0f19] pointer-events-none" />
-      
-      <div className="w-full max-w-md p-8 rounded-2xl glass-panel border border-[#1e293b] glow-blue relative z-10">
-        <div className="flex flex-col items-center mb-8">
-          <div className="p-3 bg-primary-600/10 border border-primary-500/20 rounded-2xl text-primary-500 mb-3">
-            <ShieldCheck size={32} />
-          </div>
-          <h1 className="text-2xl font-bold text-white font-sans">Reset Password</h1>
-          <p className="text-sm text-gray-400 mt-1">Configure fresh credentials for your node</p>
+    <div className="min-h-screen bg-[#f4f6fc] flex flex-col font-sans text-slate-800 select-none">
+      {/* Header Bar */}
+      <header className="h-16 border-b border-slate-200/80 px-6 md:px-12 flex items-center justify-between bg-white z-20 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="text-blue-600" size={22} />
+          <span className="font-extrabold text-base text-blue-600 tracking-wide font-sans">MediClear Enterprise</span>
         </div>
+        <Link
+          to="/login"
+          className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold px-5 py-2.5 rounded-lg transition-all shadow-sm shadow-blue-500/10"
+        >
+          Sign In
+        </Link>
+      </header>
 
-        {success && (
-          <div className="mb-6 p-4 bg-green-950/25 border border-green-500/30 text-green-400 rounded-xl text-xs font-semibold">
-            {success}
-          </div>
-        )}
-
-        {error && (
-          <div className="mb-6 p-4 bg-accent-900/25 border border-accent-500/30 text-accent-400 rounded-xl text-xs font-semibold">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase tracking-wider">Username</label>
-            <div className="relative">
-              <span className="absolute left-3 top-3 text-gray-500"><User size={16} /></span>
-              <input
-                type="text"
-                name="username"
-                required
-                value={formData.username}
-                onChange={handleChange}
-                placeholder="e.g. manufacturer_node"
-                className="w-full pl-10 pr-4 py-2 text-sm bg-[#151c2c] border border-[#222f47] rounded-xl text-white focus:outline-none focus:border-primary-500"
-              />
+      <div className="flex-1 flex items-center justify-center px-4 py-12">
+        <div className="w-full max-w-md p-8 rounded-2xl bg-white border border-slate-200/80 shadow-sm relative z-10">
+          <div className="flex flex-col items-center mb-8">
+            <div className="p-3 bg-blue-600 rounded-2xl text-white mb-3 shadow-md shadow-blue-500/20">
+              <ShieldCheck size={28} />
             </div>
+            <h1 className="text-2xl font-bold text-slate-900 font-sans">Reset Password</h1>
+            <p className="text-sm text-slate-500 mt-1">Configure fresh credentials for your node</p>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase tracking-wider">Registered Email</label>
-            <div className="relative">
-              <span className="absolute left-3 top-3 text-gray-500"><Mail size={16} /></span>
-              <input
-                type="email"
-                name="email"
-                required
-                value={formData.email}
-                onChange={handleChange}
-                placeholder="e.g. mfg@pharma-corp.com"
-                className="w-full pl-10 pr-4 py-2 text-sm bg-[#151c2c] border border-[#222f47] rounded-xl text-white focus:outline-none focus:border-primary-500"
-              />
+          {success && (
+            <div className="mb-6 p-4 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-semibold">
+              {success}
             </div>
-          </div>
+          )}
 
-          <div>
-            <label className="block text-xs font-semibold text-gray-400 mb-1.5 uppercase tracking-wider">New Password</label>
-            <div className="relative">
-              <span className="absolute left-3 top-3 text-gray-500"><Lock size={16} /></span>
-              <input
-                type="password"
-                name="new_password"
-                required
-                value={formData.new_password}
-                onChange={handleChange}
-                placeholder="••••••••"
-                className="w-full pl-10 pr-4 py-2 text-sm bg-[#151c2c] border border-[#222f47] rounded-xl text-white focus:outline-none focus:border-primary-500"
-              />
+          {error && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
+              {error}
             </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Username</label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-3 text-slate-400"><User size={16} /></span>
+                <input
+                  type="text"
+                  name="username"
+                  required
+                  value={formData.username}
+                  onChange={handleChange}
+                  placeholder="e.g. manufacturer_node"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-colors"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Registered Email</label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-3 text-slate-400"><Mail size={16} /></span>
+                <input
+                  type="email"
+                  name="email"
+                  required
+                  value={formData.email}
+                  onChange={handleChange}
+                  placeholder="e.g. mfg@pharma-corp.com"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-colors"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">New Password</label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-3 text-slate-400"><Lock size={16} /></span>
+                <input
+                  type="password"
+                  name="new_password"
+                  required
+                  value={formData.new_password}
+                  onChange={handleChange}
+                  placeholder="••••••••"
+                  className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 transition-colors"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold rounded-xl transition-all uppercase tracking-wider shadow-sm shadow-blue-500/10 disabled:opacity-50"
+            >
+              {loading ? 'Processing Reset...' : 'Update Password'}
+            </button>
+          </form>
+
+          <div className="mt-6 text-center">
+            <Link to="/login" className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline">Return to Sign In</Link>
           </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 bg-primary-500 hover:bg-primary-600 text-white text-sm font-semibold rounded-xl transition-all"
-          >
-            {loading ? 'Processing Reset...' : 'Update Password'}
-          </button>
-        </form>
-
-        <div className="mt-6 text-center">
-          <Link to="/login" className="text-xs text-primary-400 hover:underline">Return to Sign In</Link>
         </div>
       </div>
     </div>
