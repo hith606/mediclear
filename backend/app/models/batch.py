@@ -3,10 +3,12 @@ from typing import Optional, List
 from pydantic import BaseModel, Field
 from enum import Enum
 
+
 class BatchStatus(str, Enum):
     ACTIVE = "Active"
     RECALLED = "Recalled"
     SUSPENDED = "Suspended"
+
 
 class BatchBase(BaseModel):
     batch_number: str = Field(..., min_length=3, max_length=50)
@@ -14,9 +16,13 @@ class BatchBase(BaseModel):
     quantity: int = Field(..., gt=0)
     manufacture_date: datetime
     expiry_date: datetime
+    price_discrepancy_percent: float = 0.0
+    transit_temp_anomaly: bool = False
+
 
 class BatchCreate(BatchBase):
     pass
+
 
 class BatchResponse(BatchBase):
     id: str = Field(..., alias="_id")

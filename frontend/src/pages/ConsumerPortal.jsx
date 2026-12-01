@@ -13,7 +13,7 @@ const TRANSLATIONS = {
     subtitle: "Instantly check drug authenticity, expiry timelines, and recall orders.",
     verify_btn: "Verify Medicine",
     enter_serial: "Enter unique serialization number...",
-    scan_sim: "Simulate Camera Scanner",
+    scan_file: "Scan QR from Image File",
     safety_eval: "Safety Evaluation:",
     composition: "Drug Composition Details:",
     generic: "Generic Formula",
@@ -36,7 +36,7 @@ const TRANSLATIONS = {
     subtitle: "दवा की प्रामाणिकता, समाप्ति समयरेखा और रिकॉल आदेशों की तुरंत जांच करें।",
     verify_btn: "दवा सत्यापित करें",
     enter_serial: "अद्वितीय क्रमांकन संख्या दर्ज करें...",
-    scan_sim: "कैमरा स्कैनर सिम्युलेट करें",
+    scan_file: "इमेज फ़ाइल से QR स्कैन करें",
     safety_eval: "सुरक्षा मूल्यांकन:",
     composition: "दवा संरचना विवरण:",
     generic: "जेनेरिक फार्मूला",
@@ -59,7 +59,7 @@ const TRANSLATIONS = {
     subtitle: "ಔಷಧದ ದೃಢೀಕರಣ, ಮುಕ್ತಾಯ ಸಮಯ ಮತ್ತು ಮರುಸ್ಥಾಪನೆ ಆದೇಶಗಳನ್ನು ತಕ್ಷಣವೇ ಪರಿಶೀಲಿಸಿ.",
     verify_btn: "ಔಷಧವನ್ನು ಪರಿಶೀಲಿಸಿ",
     enter_serial: "ವಿಶಿಷ್ಟ ಸರಣಿ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ...",
-    scan_sim: "ಕ್ಯಾಮೆರಾ ಸ್ಕ್ಯಾನರ್ ಅನ್ನು ಸಿಮ್ಯುಲೇಟ್ ಮಾಡಿ",
+    scan_file: "ಚಿತ್ರದಿಂದ QR ಸ್ಕ್ಯಾನ್ ಮಾಡಿ",
     safety_eval: "ಸುರಕ್ಷತಾ ಮೌಲ್ಯಮಾಪನ:",
     composition: "ಔಷಧ ಸಂಯೋಜನೆ ವಿವರಗಳು:",
     generic: "ಜೆನೆರಿಕ್ ಫಾರ್ಮುಲಾ",
@@ -196,27 +196,56 @@ const ConsumerPortal = () => {
     };
   }, []);
 
+  const getBrowserCoords = () =>
+    new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        resolve(null);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        () => resolve(null),
+        { timeout: 3000 }
+      );
+    });
+
   const handleVerifyText = async (code) => {
     if (!code) return;
-    
-    // Parse URL if the code is a full verification link
+
     const serialCode = extractSerialFromUrl(code);
     if (!serialCode) return;
 
     setError(''); setVerification(null); setSuccess(''); setReportingOpen(false); setLoading(true);
 
     try {
-      // Unauthenticated endpoint
-      const res = await api.consumer.verify(serialCode);
+      const coords = await getBrowserCoords();
+      const params = {
+        record_scan: true,
+        location_name: coords ? `GPS (${coords.lat.toFixed(3)}, ${coords.lng.toFixed(3)})` : 'Public Consumer Portal',
+      };
+      if (coords) {
+        params.lat = coords.lat;
+        params.lng = coords.lng;
+        setReportForm((prev) => ({ ...prev, lat: coords.lat, lng: coords.lng }));
+      }
+      const res = await api.consumer.verify(serialCode, params);
       setVerification(res.data);
     } catch (err) {
       setError(err.response?.data?.detail || 'Serial code verification failed. This serial is unregistered in our system database.');
-      // Open reporting automatically for unregistered codes
       setReportingOpen(true);
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const serialParam = params.get('serial') || params.get('code');
+    if (serialParam) {
+      setSerial(serialParam);
+      handleVerifyText(serialParam);
+    }
+  }, []);
 
   const handleVerify = async (e) => {
     e?.preventDefault();
@@ -333,22 +362,25 @@ const ConsumerPortal = () => {
     }
   };
 
-  const handleSimulateScan = () => {
-    // If camera scanner is active, stop it first
+  const handleScanQrImageFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     if (isScanning) {
-      stopScanning();
+      await stopScanning();
     }
-    // Inject a valid seed code to show active scan details easily
-    const demoCodes = [
-      'MC-SKU-ASP-500-B-ASP-001-0001', // Authentic Aspirin
-      'MC-SKU-AMX-250-B-AMX-003-0002', // Recalled Amoxicillin
-      'MC-UNREGISTERED-9999'           // Counterfeit
-    ];
-    // Cycle codes
-    const randomCode = demoCodes[Math.floor(Math.random() * demoCodes.length)];
-    setSerial(randomCode);
-    setVerification(null);
     setError('');
+    setVerification(null);
+    try {
+      const html5QrCode = new Html5Qrcode('qr-file-reader-hidden');
+      const decodedText = await html5QrCode.scanFile(file, true);
+      const parsedCode = extractSerialFromUrl(decodedText);
+      setSerial(parsedCode);
+      await handleVerifyText(parsedCode);
+    } catch (err) {
+      setError('Could not decode a valid QR code from the selected image.');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleReportSubmit = async (e) => {
@@ -501,13 +533,20 @@ const ConsumerPortal = () => {
                   {isScanning ? 'Cancel' : 'Scan QR'}
                 </button>
                 
-                <button
-                  type="button"
-                  onClick={handleSimulateScan}
+                <div id="qr-file-reader-hidden" className="hidden" />
+                <input
+                  type="file"
+                  accept="image/*"
+                  id="qr-image-upload"
+                  onChange={handleScanQrImageFile}
+                  className="hidden"
+                />
+                <label
+                  htmlFor="qr-image-upload"
                   className="mt-2 text-xs text-blue-600 hover:underline font-semibold cursor-pointer"
                 >
-                  {t.scan_sim}
-                </button>
+                  {t.scan_file}
+                </label>
               </div>
 
               <button

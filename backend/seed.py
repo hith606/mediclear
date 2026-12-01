@@ -38,6 +38,8 @@ def seed_database():
             "hashed_password": hashed_password,
             "status": UserStatus.APPROVED.value,
             "is_active": True,
+            "email_verified": True,
+            "two_factor_enabled": True,
             "created_at": datetime.now(timezone.utc)
         },
         {
@@ -50,6 +52,8 @@ def seed_database():
             "hashed_password": hashed_password,
             "status": UserStatus.APPROVED.value,
             "is_active": True,
+            "email_verified": True,
+            "two_factor_enabled": True,
             "created_at": datetime.now(timezone.utc)
         },
         {
@@ -62,6 +66,8 @@ def seed_database():
             "hashed_password": hashed_password,
             "status": UserStatus.APPROVED.value,
             "is_active": True,
+            "email_verified": True,
+            "two_factor_enabled": True,
             "created_at": datetime.now(timezone.utc)
         },
         {
@@ -74,6 +80,8 @@ def seed_database():
             "hashed_password": hashed_password,
             "status": UserStatus.APPROVED.value,
             "is_active": True,
+            "email_verified": True,
+            "two_factor_enabled": True,
             "created_at": datetime.now(timezone.utc)
         },
         {
@@ -86,6 +94,8 @@ def seed_database():
             "hashed_password": hashed_password,
             "status": UserStatus.APPROVED.value,
             "is_active": True,
+            "email_verified": True,
+            "two_factor_enabled": True,
             "created_at": datetime.now(timezone.utc)
         },
         {
@@ -98,6 +108,8 @@ def seed_database():
             "hashed_password": hashed_password,
             "status": UserStatus.PENDING.value,
             "is_active": True,
+            "email_verified": True,
+            "two_factor_enabled": True,
             "created_at": datetime.now(timezone.utc)
         }
     ]

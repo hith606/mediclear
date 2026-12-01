@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
+import { realtimeClient } from '../services/realtime';
 import { 
   Truck, ArrowRight, CheckCircle, Navigation, MapPin, 
   Map, Clock, Info, ShieldCheck, ChevronDown, ChevronUp
@@ -29,7 +30,8 @@ const SupplyChainTracking = () => {
   const [transitUpdate, setTransitUpdate] = useState({
     location: '',
     lat: 22.5726,
-    lng: 88.3639
+    lng: 88.3639,
+    transit_temp_anomaly: false
   });
 
   // Receive Cargo Form State
@@ -43,7 +45,7 @@ const SupplyChainTracking = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       const userString = localStorage.getItem('user');
       if (!userString) return;
@@ -63,7 +65,7 @@ const SupplyChainTracking = () => {
         const partnerRes = await api.auth.getPartners(targetRole);
         setPartners(partnerRes.data);
         if (partnerRes.data.length > 0) {
-          setShipmentForm(prev => ({ ...prev, receiver_id: partnerRes.data[0]._id }));
+          setShipmentForm(prev => ({ ...prev, receiver_id: prev.receiver_id || partnerRes.data[0]._id }));
         }
       }
 
@@ -71,16 +73,22 @@ const SupplyChainTracking = () => {
       const batchRes = await api.medicine.getBatches();
       setBatches(batchRes.data);
       if (batchRes.data.length > 0) {
-        setShipmentForm(prev => ({ ...prev, batch_number: batchRes.data[0].batch_number }));
+        setShipmentForm(prev => ({ ...prev, batch_number: prev.batch_number || batchRes.data[0].batch_number }));
       }
     } catch (err) {
       console.error(err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+    const unsub = realtimeClient.subscribe((event) => {
+      if (['SHIPMENT_CREATED', 'SHIPMENT_UPDATED', 'SHIPMENT_RECEIVED', 'BATCH_RECALLED'].includes(event.type)) {
+        loadData();
+      }
+    });
+    return unsub;
+  }, [loadData]);
 
   const handleCreateShipment = async (e) => {
     e.preventDefault();
@@ -127,10 +135,11 @@ const SupplyChainTracking = () => {
         coordinates: {
           lat: parseFloat(transitUpdate.lat),
           lng: parseFloat(transitUpdate.lng)
-        }
+        },
+        transit_temp_anomaly: transitUpdate.transit_temp_anomaly
       });
       setSuccess('Transit coordinates updated on timeline!');
-      setTransitUpdate({ location: '', lat: 22.5726, lng: 88.3639 });
+      setTransitUpdate({ location: '', lat: 22.5726, lng: 88.3639, transit_temp_anomaly: false });
       await loadData();
       // Update selected view
       const updatedShip = shipments.find(s => s.shipment_id === shipmentId);
@@ -390,6 +399,15 @@ const SupplyChainTracking = () => {
                             className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
                           />
                         </div>
+                      </div>
+                      <div className="flex items-center justify-between p-2 bg-white border border-slate-200 rounded-lg">
+                        <span className="text-[10px] text-slate-600 font-semibold uppercase">Cold-Chain Temp Violation?</span>
+                        <input
+                          type="checkbox"
+                          checked={transitUpdate.transit_temp_anomaly}
+                          onChange={e => setTransitUpdate({...transitUpdate, transit_temp_anomaly: e.target.checked})}
+                          className="w-4 h-4 text-red-600 rounded border-slate-300 cursor-pointer"
+                        />
                       </div>
                       <button
                         onClick={() => handleTransitUpdate(selectedShipment.shipment_id)}
