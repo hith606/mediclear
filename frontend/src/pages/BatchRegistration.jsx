@@ -12,7 +12,6 @@ const BatchRegistration = () => {
   const [drugForm, setDrugForm] = useState({
     name: '', generic_name: '', sku: '', formulation: 'Tablet', strength: '', active_ingredients: '', description: ''
   });
-  const [refImageFile, setRefImageFile] = useState(null);
   // Single Batch Form
   const [batchForm, setBatchForm] = useState({
     batch_number: '', medicine_sku: '', quantity: 10, manufacture_date: '', expiry_date: ''
@@ -50,14 +49,8 @@ const BatchRegistration = () => {
     try {
       const ingredients = drugForm.active_ingredients.split(',').map(i => i.trim());
       await api.medicine.createCatalog({ ...drugForm, active_ingredients: ingredients });
-      if (refImageFile) {
-        const imgForm = new FormData();
-        imgForm.append('file', refImageFile);
-        await api.medicine.uploadReferenceImage(drugForm.sku, imgForm);
-      }
-      setSuccess('Drug registered successfully in national catalog!' + (refImageFile ? ' Reference package image saved.' : ''));
+      setSuccess('Drug registered successfully in national catalog!');
       setDrugForm({ name: '', generic_name: '', sku: '', formulation: 'Tablet', strength: '', active_ingredients: '', description: '' });
-      setRefImageFile(null);
       await fetchCatalogAndBatches();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to register drug.');
@@ -349,18 +342,6 @@ const BatchRegistration = () => {
                 value={drugForm.description}
                 onChange={e => setDrugForm({...drugForm, description: e.target.value})}
                 className="w-full px-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 resize-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
-                Reference Package Image (Used by OpenCV Authenticator)
-              </label>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={e => setRefImageFile(e.target.files[0] || null)}
-                className="w-full text-xs text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
               />
             </div>
 

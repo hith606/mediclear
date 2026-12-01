@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -9,6 +9,7 @@ const apiClient = axios.create({
   },
 });
 
+// Request interceptor to automatically add authorization tokens
 apiClient.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
@@ -20,10 +21,12 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
+// Response interceptor to handle unauthorized errors
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
+      // Clear credentials on unauthorized access
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/verify')) {
@@ -35,19 +38,13 @@ apiClient.interceptors.response.use(
 );
 
 export const api = {
-  // Authentication, Email OTP & Approval
+  // Authentication & Approval
   auth: {
     register: (data) => apiClient.post('/auth/register', data),
-    verifyEmail: (data) => apiClient.post('/auth/verify-email', data),
     login: (data) => apiClient.post('/auth/login', data),
-    verifyLoginOtp: (data) => apiClient.post('/auth/verify-login-otp', data),
-    resendOtp: (data) => apiClient.post('/auth/resend-otp', data),
-    forgotPassword: (data) => apiClient.post('/auth/forgot-password', data),
-    resetPassword: (data) => apiClient.post('/auth/reset-password', data),
-    getNotificationConfig: () => apiClient.get('/auth/notification-config'),
-    sendTestEmail: (data = {}) => apiClient.post('/auth/test-email', data),
     getMe: () => apiClient.get('/auth/me'),
     updateProfile: (data) => apiClient.put('/auth/me', data),
+    resetPassword: (data) => apiClient.post('/auth/reset-password', data),
     getPending: () => apiClient.get('/auth/pending-approvals'),
     approve: (userId, approve) => apiClient.post('/auth/approve', { user_id: userId, approve }),
     getActivityLogs: () => apiClient.get('/auth/activity-logs'),
@@ -57,16 +54,15 @@ export const api = {
   // Medicine & Batch Management
   medicine: {
     createCatalog: (data) => apiClient.post('/medicine/catalog', data),
-    uploadReferenceImage: (sku, formData) =>
-      apiClient.post(`/medicine/catalog/${encodeURIComponent(sku)}/reference-image`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      }),
     getCatalog: () => apiClient.get('/medicine/catalog'),
     createBatch: (data) => apiClient.post('/medicine/batches', data),
-    bulkUploadBatches: (formData) =>
-      apiClient.post('/medicine/batches/bulk-csv', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      }),
+    bulkUploadBatches: (formData) => {
+      return apiClient.post('/medicine/batches/bulk-csv', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+    },
     getBatches: () => apiClient.get('/medicine/batches'),
     getBatchDetails: (batchNum) => apiClient.get(`/medicine/batches/${batchNum}`),
   },
@@ -80,33 +76,27 @@ export const api = {
     getTimeline: (serial) => apiClient.get(`/tracking/verify/${serial}/timeline`),
   },
 
-  // AI & Real-Data Model Training
+  // AI & Outlier Detection
   ai: {
     scanVerify: (data) => apiClient.post('/ai/scan-verify', data),
     predictRisk: (data) => apiClient.post('/ai/predict-risk', data),
     getAnomalies: () => apiClient.get('/ai/anomalies'),
-    getReports: () => apiClient.get('/ai/reports'),
-    updateReportStatus: (reportId, status) => apiClient.put(`/ai/reports/${reportId}/status`, { status }),
-    getModelStatus: () => apiClient.get('/ai/model-status'),
-    trainFromDb: () => apiClient.post('/ai/train-from-db'),
-    trainFromCsv: (formData) =>
-      apiClient.post('/ai/train-csv', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      }),
   },
 
   // OpenCV Computer Vision Verification
   opencv: {
-    verifyPackage: (formData) =>
-      apiClient.post('/opencv/verify-package', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      }),
+    verifyPackage: (formData) => {
+      return apiClient.post('/opencv/verify-package', formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+    },
   },
 
   // Public Consumer verification
   consumer: {
-    verify: (serial, params = {}) =>
-      apiClient.get(`/consumer/verify/${encodeURIComponent(serial)}`, { params }),
+    verify: (serial) => apiClient.get(`/consumer/verify/${serial}`),
     reportCounterfeit: (data) => apiClient.post('/consumer/report', data),
     submitFeedback: (data) => apiClient.post('/consumer/feedback', data),
   },
@@ -118,6 +108,6 @@ export const api = {
     recallBatch: (batchNum) => apiClient.post(`/regulatory/recall/${batchNum}`),
     getMapPoints: () => apiClient.get('/regulatory/counterfeit-map'),
     getStatistics: () => apiClient.get('/regulatory/monthly-statistics'),
-    downloadPDF: () => apiClient.get('/regulatory/export-pdf', { responseType: 'blob' }),
+    getPDFExportUrl: () => `${apiClient.defaults.baseURL}/regulatory/export-pdf?token=${localStorage.getItem('token')}`,
   },
 };

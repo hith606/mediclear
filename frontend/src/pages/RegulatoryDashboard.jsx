@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
-import { realtimeClient } from '../services/realtime';
 import { 
   ShieldAlert, AlertTriangle, AlertCircle, FileText, Download, 
   Map, TrendingUp, BarChart as ChartIcon, Search
@@ -24,39 +23,30 @@ const RegulatoryDashboard = () => {
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
 
-  const loadData = useCallback(async () => {
+  const loadData = async () => {
     setLoading(true);
     try {
-      const [statsRes, riskRes, mapRes, chartRes] = await Promise.all([
-        api.regulatory.getStats(),
-        api.regulatory.getHighRisk(),
-        api.regulatory.getMapPoints(),
-        api.regulatory.getStatistics(),
-      ]);
+      const statsRes = await api.regulatory.getStats();
       setStats(statsRes.data);
+
+      const riskRes = await api.regulatory.getHighRisk();
       setHighRisk(riskRes.data);
+
+      const mapRes = await api.regulatory.getMapPoints();
       setMapPoints(mapRes.data);
+
+      const chartRes = await api.regulatory.getStatistics();
       setChartData(chartRes.data);
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
     loadData();
-    const unsub = realtimeClient.subscribe((event) => {
-      if (
-        ['ANOMALY_DETECTED', 'COUNTERFEIT_REPORTED', 'BATCH_RECALLED', 'SCAN_VERIFIED', 'REPORT_STATUS_UPDATED'].includes(
-          event.type
-        )
-      ) {
-        loadData();
-      }
-    });
-    return unsub;
-  }, [loadData]);
+  }, []);
 
   const handleRecallSubmit = async (e) => {
     e.preventDefault();
@@ -74,21 +64,10 @@ const RegulatoryDashboard = () => {
     }
   };
 
-  const handleExportPDF = async () => {
-    setError('');
-    try {
-      const res = await api.regulatory.downloadPDF();
-      const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.setAttribute('download', 'pharmaceutical_supply_chain_report.pdf');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(blobUrl);
-    } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to export regulatory PDF.');
-    }
+  const handleExportPDF = () => {
+    const url = api.regulatory.getPDFExportUrl();
+    // Open in a new tab or trigger direct download window
+    window.open(url, '_blank');
   };
 
   if (loading || !chartData) {

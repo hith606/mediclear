@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
-import { realtimeClient } from '../services/realtime';
 import { 
   Users, Layers, AlertCircle, TrendingUp, Check, X,
   Clock, ShieldAlert, Award, FileText, Download, QrCode,
@@ -26,7 +25,7 @@ const Dashboard = () => {
     }
   }, []);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = async () => {
     if (!user) return;
     setLoading(true);
     try {
@@ -53,35 +52,11 @@ const Dashboard = () => {
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  };
 
   useEffect(() => {
     fetchData();
-  }, [fetchData]);
-
-  useEffect(() => {
-    if (!user) return;
-    const unsub = realtimeClient.subscribe((event) => {
-      if (
-        [
-          'ACTIVITY_LOG',
-          'USER_PENDING_APPROVAL',
-          'USER_APPROVAL_UPDATED',
-          'BATCH_CREATED',
-          'BATCH_RECALLED',
-          'SHIPMENT_CREATED',
-          'SHIPMENT_UPDATED',
-          'SHIPMENT_RECEIVED',
-          'ANOMALY_DETECTED',
-          'COUNTERFEIT_REPORTED',
-          'SCAN_VERIFIED',
-        ].includes(event.type)
-      ) {
-        fetchData();
-      }
-    });
-    return unsub;
-  }, [user, fetchData]);
+  }, [user]);
 
   const handleApprove = async (userId, approve) => {
     setActionLoading(true);
