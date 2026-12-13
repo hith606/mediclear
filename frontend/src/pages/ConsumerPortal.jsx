@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Html5Qrcode } from 'html5-qrcode';
 import { api } from '../services/api';
 import GeoMap from '../components/GeoMap';
@@ -7,7 +8,7 @@ import { getBrowserCoordinates, getBrowserCoordinatesDetailed, reverseGeocode } 
 import {
   Compass, ShieldCheck, ShieldAlert, CheckCircle,
   AlertTriangle, Star, Calendar, MessageSquare, Send, Globe, Camera,
-  HelpCircle, QrCode, ArrowRight
+  HelpCircle, QrCode, ArrowRight, ArrowLeft
 } from 'lucide-react';
 
 const TRANSLATIONS = {
@@ -144,6 +145,7 @@ const HistoryIcon = () => (
 );
 
 const ConsumerPortal = () => {
+  const navigate = useNavigate();
   const [lang, setLang] = useState('en');
   const [serial, setSerial] = useState('');
   const [qrSig, setQrSig] = useState('');
@@ -437,12 +439,33 @@ const ConsumerPortal = () => {
     }
   };
 
+  // Navigates back within the app, falling back cleanly to Dashboard or Login when opened directly.
+  const handleGoBack = () => {
+    const hasToken = Boolean(localStorage.getItem('token'));
+    const sameOriginReferrer =
+      document.referrer && document.referrer.startsWith(window.location.origin);
+    if (sameOriginReferrer && window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate(hasToken ? '/dashboard' : '/login');
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-800 font-sans flex flex-col justify-between">
 
       {/* Top Navbar */}
       <header className="bg-white border-b border-gray-100 py-4 px-6 md:px-12 flex items-center justify-between shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleGoBack}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-gray-200 rounded-lg transition-colors cursor-pointer"
+            title="Go Back"
+          >
+            <ArrowLeft size={14} />
+            <span>Back</span>
+          </button>
           <MedicalBriefcaseIcon />
           <span className="font-semibold text-lg text-blue-700 font-sans tracking-tight">MediCare Enterprise</span>
         </div>
