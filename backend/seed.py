@@ -2,7 +2,7 @@ import sys
 from pymongo import MongoClient
 from datetime import datetime, timezone, timedelta
 from app.core.config import settings
-from app.core.security import get_password_hash
+from app.core.security import get_password_hash, sign_serial
 from app.models.user import UserRole, UserStatus
 from app.models.batch import BatchStatus
 from app.models.shipment import ShipmentStatus
@@ -198,6 +198,7 @@ def seed_database():
         # some units are in Distributor warehouse (Delivered), some in Pharmacy, some new
         all_scans.append({
             "serial_number": s,
+            "qr_signature": sign_serial(s),
             "batch_number": "B-ASP-001",
             "sku": "SKU-ASP-500",
             "scan_count": 2,
@@ -221,6 +222,7 @@ def seed_database():
     for s in batches[1]["serial_numbers"]:
         all_scans.append({
             "serial_number": s,
+            "qr_signature": sign_serial(s),
             "batch_number": "B-LIP-002",
             "sku": "SKU-LIP-10",
             "scan_count": 1,
@@ -240,6 +242,7 @@ def seed_database():
     for s in batches[2]["serial_numbers"]:
         all_scans.append({
             "serial_number": s,
+            "qr_signature": sign_serial(s),
             "batch_number": "B-AMX-003",
             "sku": "SKU-AMX-250",
             "scan_count": 1,

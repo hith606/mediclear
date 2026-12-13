@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, getCachedData, setCachedData } from '../services/api';
 import { 
   Users, Layers, AlertCircle, TrendingUp, Check, X,
   Clock, ShieldAlert, Award, FileText, Download, QrCode,
@@ -8,44 +8,72 @@ import {
 } from 'lucide-react';
 
 const Dashboard = () => {
-  const [user, setUser] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [pendingUsers, setPendingUsers] = useState([]);
-  const [activityLogs, setActivityLogs] = useState([]);
-  const [batches, setBatches] = useState([]);
-  const [shipments, setShipments] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [user] = useState(() => {
+    try {
+      const s = localStorage.getItem('user');
+      return s ? JSON.parse(s) : null;
+    } catch {
+      return null;
+    }
+  });
+  const cacheKey = user ? `dashboard:${user.username}` : 'dashboard:anon';
+  const cached = getCachedData(cacheKey);
+
+  const [stats, setStats] = useState(() => cached?.stats ?? null);
+  const [pendingUsers, setPendingUsers] = useState(() => cached?.pendingUsers ?? []);
+  const [activityLogs, setActivityLogs] = useState(() => cached?.activityLogs ?? []);
+  const [batches, setBatches] = useState(() => cached?.batches ?? []);
+  const [shipments, setShipments] = useState(() => cached?.shipments ?? []);
+  const [loading, setLoading] = useState(() => !cached);
   const [actionLoading, setActionLoading] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
 
-  useEffect(() => {
-    const userString = localStorage.getItem('user');
-    if (userString) {
-      setUser(JSON.parse(userString));
-    }
-  }, []);
-
   const fetchData = async () => {
     if (!user) return;
-    setLoading(true);
+    if (!getCachedData(cacheKey)) {
+      setLoading(true);
+    }
     try {
-      // 1. Fetch Activity Logs (all roles)
-      const logsRes = await api.auth.getActivityLogs();
-      setActivityLogs(logsRes.data);
-
-      // 2. Fetch data based on role
       if (user.role === 'Regulatory Authority') {
-        const statsRes = await api.regulatory.getStats();
+        const [logsRes, statsRes, pendingRes] = await Promise.all([
+          api.auth.getActivityLogs(),
+          api.regulatory.getStats(),
+          api.auth.getPending(),
+        ]);
+        setActivityLogs(logsRes.data);
         setStats(statsRes.data);
-
-        const pendingRes = await api.auth.getPending();
         setPendingUsers(pendingRes.data);
+        setCachedData(cacheKey, {
+          activityLogs: logsRes.data,
+          stats: statsRes.data,
+          pendingUsers: pendingRes.data,
+        });
       } else if (user.role === 'Manufacturer') {
-        const batchesRes = await api.medicine.getBatches();
+        const [logsRes, batchesRes] = await Promise.all([
+          api.auth.getActivityLogs(),
+          api.medicine.getBatches(),
+        ]);
+        setActivityLogs(logsRes.data);
         setBatches(batchesRes.data);
+        setCachedData(cacheKey, {
+          activityLogs: logsRes.data,
+          batches: batchesRes.data,
+        });
       } else if (['Distributor', 'Pharmacy'].includes(user.role)) {
-        const shipmentsRes = await api.tracking.getShipments();
+        const [logsRes, shipmentsRes] = await Promise.all([
+          api.auth.getActivityLogs(),
+          api.tracking.getShipments(),
+        ]);
+        setActivityLogs(logsRes.data);
         setShipments(shipmentsRes.data);
+        setCachedData(cacheKey, {
+          activityLogs: logsRes.data,
+          shipments: shipmentsRes.data,
+        });
+      } else {
+        const logsRes = await api.auth.getActivityLogs();
+        setActivityLogs(logsRes.data);
+        setCachedData(cacheKey, { activityLogs: logsRes.data });
       }
     } catch (err) {
       console.error("Dashboard load error: ", err);

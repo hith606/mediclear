@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { api } from '../services/api';
-import { 
-  Compass, ShieldCheck, ShieldAlert, CheckCircle, 
+import GeoMap from '../components/GeoMap';
+import LocationSearchInput from '../components/LocationSearchInput';
+import { getBrowserCoordinates, getBrowserCoordinatesDetailed, reverseGeocode } from '../utils/geo';
+import {
+  Compass, ShieldCheck, ShieldAlert, CheckCircle,
   AlertTriangle, Star, Calendar, MessageSquare, Send, Globe, Camera,
   HelpCircle, QrCode, ArrowRight
 } from 'lucide-react';
@@ -78,45 +81,47 @@ const TRANSLATIONS = {
     usage: "ಶಿಫಾರಸು ಮಾಡಿದ ಬಳಕೆ / ಸೂಚನೆಗಳು"
   }
 };
+// 3
+const extractSerialAndSigFromInput = (input) => {
+  const text = input.trim();
+  if (!text) return { serial: '', sig: '' };
 
-const extractSerialFromUrl = (input) => {
-  let text = input.trim();
   if (text.startsWith('http://') || text.startsWith('https://')) {
     try {
       const url = new URL(text);
-      const serialParam = url.searchParams.get('serial') || url.searchParams.get('code');
+      const serialParam = url.searchParams.get('serial') || url.searchParams.get('code') || '';
+      const sigParam = url.searchParams.get('sig') || '';
       if (serialParam) {
-        return serialParam;
+        return { serial: serialParam, sig: sigParam };
       }
-      
-      const pathname = url.pathname;
-      const parts = pathname.split('/').filter(Boolean);
-      if (parts.length > 0) {
-        const lastPart = parts[parts.length - 1];
-        if (lastPart !== 'verify') {
-          return lastPart;
-        }
+
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts.length > 0 && parts[parts.length - 1] !== 'verify') {
+        return { serial: parts[parts.length - 1], sig: sigParam };
       }
     } catch (e) {
       console.error("Error parsing URL:", e);
     }
   }
-  
+
+  let serial = text;
+  let sig = '';
   if (text.includes('serial=')) {
     const parts = text.split('serial=');
-    return parts[parts.length - 1].split('&')[0];
-  }
-  if (text.includes('code=')) {
+    serial = parts[parts.length - 1].split('&')[0];
+  } else if (text.includes('code=')) {
     const parts = text.split('code=');
-    return parts[parts.length - 1].split('&')[0];
-  }
-  
-  if (text.includes('/')) {
+    serial = parts[parts.length - 1].split('&')[0];
+  } else if (text.includes('/')) {
     const parts = text.split('/');
-    return parts[parts.length - 1];
+    serial = parts[parts.length - 1];
   }
-  
-  return text;
+
+  if (text.includes('sig=')) {
+    sig = text.split('sig=')[1].split('&')[0];
+  }
+
+  return { serial, sig };
 };
 
 const MedicalBriefcaseIcon = () => (
@@ -141,8 +146,12 @@ const HistoryIcon = () => (
 const ConsumerPortal = () => {
   const [lang, setLang] = useState('en');
   const [serial, setSerial] = useState('');
-  
+  const [qrSig, setQrSig] = useState('');
+
   const [verification, setVerification] = useState(null);
+  const [timeline, setTimeline] = useState([]);
+  // Stores shipment origin/destination route summary to show From -> To and planned delivery pin.
+  const [routeMeta, setRouteMeta] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -159,10 +168,11 @@ const ConsumerPortal = () => {
     description: '',
     email: '',
     phone: '',
-    lat: 13.0827,
-    lng: 80.2707
+    lat: '',
+    lng: ''
   });
   const [reportingOpen, setReportingOpen] = useState(false);
+  const [reportMapFocus, setReportMapFocus] = useState(null);
 
   // Feedback State
   const [feedback, setFeedback] = useState({ rating: 5, comments: '' });
@@ -195,20 +205,40 @@ const ConsumerPortal = () => {
       document.body.className = originalClass;
     };
   }, []);
-
-  const handleVerifyText = async (code) => {
+  //4
+  const handleVerifyText = async (code, explicitSig = null) => {
     if (!code) return;
-    
-    // Parse URL if the code is a full verification link
-    const serialCode = extractSerialFromUrl(code);
+
+    const parsed = extractSerialAndSigFromInput(code);
+    const serialCode = parsed.serial;
+    const signature = explicitSig !== null ? explicitSig : (parsed.sig || qrSig);
     if (!serialCode) return;
 
-    setError(''); setVerification(null); setSuccess(''); setReportingOpen(false); setLoading(true);
+    setSerial(serialCode);
+    setQrSig(signature || '');
+    setError(''); setVerification(null); setTimeline([]); setRouteMeta(null); setSuccess(''); setReportingOpen(false); setLoading(true);
 
     try {
-      // Unauthenticated endpoint
-      const res = await api.consumer.verify(serialCode);
+      const coords = await getBrowserCoordinates({ timeout: 1200 });
+      const params = {};
+      if (signature) params.sig = signature;
+      if (coords) {
+        params.latitude = coords.latitude;
+        params.longitude = coords.longitude;
+      }
+      // Fetch verification + supply-chain GPS timeline concurrently
+      const [res, timelineRes] = await Promise.all([
+        api.consumer.verify(serialCode, params),
+        api.tracking.getTimeline(serialCode).catch(() => ({ data: { timeline: [] } })),
+      ]);
       setVerification(res.data);
+      setTimeline(timelineRes.data?.timeline || []);
+      setRouteMeta({
+        origin_location: timelineRes.data?.origin_location || timelineRes.data?.timeline?.[0]?.location || null,
+        origin_coordinates: timelineRes.data?.origin_coordinates || timelineRes.data?.timeline?.[0]?.coordinates || null,
+        destination_location: timelineRes.data?.destination_location || null,
+        destination_coordinates: timelineRes.data?.destination_coordinates || null,
+      });
     } catch (err) {
       setError(err.response?.data?.detail || 'Serial code verification failed. This serial is unregistered in our system database.');
       // Open reporting automatically for unregistered codes
@@ -218,23 +248,37 @@ const ConsumerPortal = () => {
     }
   };
 
+  // Auto-verify when opened directly from a phone camera QR scan (/verify?serial=...&sig=...)
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const urlSerial = searchParams.get('serial') || searchParams.get('code');
+    const urlSig = searchParams.get('sig') || '';
+    if (urlSerial) {
+      setSerial(urlSerial);
+      setQrSig(urlSig);
+      handleVerifyText(urlSerial, urlSig);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleVerify = async (e) => {
     e?.preventDefault();
     handleVerifyText(serial);
   };
-
+  //review web cam opens
   const startScanning = async () => {
     setIsScanning(true);
     setError('');
     setVerification(null);
-    
+
     try {
+      //web cam
       const devices = await Html5Qrcode.getCameras();
       if (!devices || devices.length === 0) {
         throw new Error("No camera devices found.");
       }
       setCameras(devices);
-      
+
       // Auto-detect a real webcam device if possible (instead of virtual driver/OBS)
       let defaultCamera = devices[0];
       for (const device of devices) {
@@ -248,15 +292,16 @@ const ConsumerPortal = () => {
 
       const html5QrCode = new Html5Qrcode("qr-reader");
       scannerRef.current = html5QrCode;
-      
+
       await html5QrCode.start(
         defaultCamera.id,
         {
           fps: 24, // Higher frame rate for faster detection
         },
         async (decodedText) => {
-          const parsedCode = extractSerialFromUrl(decodedText);
-          setSerial(parsedCode);
+          const parsed = extractSerialAndSigFromInput(decodedText);
+          setSerial(parsed.serial);
+          setQrSig(parsed.sig);
           setIsScanning(false);
           try {
             await html5QrCode.stop();
@@ -264,7 +309,7 @@ const ConsumerPortal = () => {
             console.error("Error stopping scanner:", stopErr);
           }
           scannerRef.current = null;
-          handleVerifyText(parsedCode);
+          handleVerifyText(parsed.serial, parsed.sig);
         },
         () => {
           // Silence noise/no QR detected frames
@@ -281,7 +326,7 @@ const ConsumerPortal = () => {
   const switchCamera = async (cameraId) => {
     if (!scannerRef.current) return;
     setSelectedCameraId(cameraId);
-    
+
     try {
       await scannerRef.current.stop();
     } catch (err) {
@@ -291,15 +336,16 @@ const ConsumerPortal = () => {
     try {
       const html5QrCode = new Html5Qrcode("qr-reader");
       scannerRef.current = html5QrCode;
-      
+
       await html5QrCode.start(
         cameraId,
         {
           fps: 24,
         },
         async (decodedText) => {
-          const parsedCode = extractSerialFromUrl(decodedText);
-          setSerial(parsedCode);
+          const parsed = extractSerialAndSigFromInput(decodedText);
+          setSerial(parsed.serial);
+          setQrSig(parsed.sig);
           setIsScanning(false);
           try {
             await html5QrCode.stop();
@@ -307,7 +353,7 @@ const ConsumerPortal = () => {
             console.error("Error stopping scanner:", stopErr);
           }
           scannerRef.current = null;
-          handleVerifyText(parsedCode);
+          handleVerifyText(parsed.serial, parsed.sig);
         },
         () => {
           // Silence noise
@@ -347,6 +393,7 @@ const ConsumerPortal = () => {
     // Cycle codes
     const randomCode = demoCodes[Math.floor(Math.random() * demoCodes.length)];
     setSerial(randomCode);
+    setQrSig('');
     setVerification(null);
     setError('');
   };
@@ -365,7 +412,7 @@ const ConsumerPortal = () => {
         longitude: parseFloat(reportForm.lng) || null
       });
       setSuccess('Incident reported successfully. National Regulatory Inspectors have been notified.');
-      setReportForm({ location_name: '', description: '', email: '', phone: '', lat: 13.0827, lng: 80.2707 });
+      setReportForm({ location_name: '', description: '', email: '', phone: '', lat: '', lng: '' });
       setReportingOpen(false);
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to submit report.');
@@ -392,14 +439,14 @@ const ConsumerPortal = () => {
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-800 font-sans flex flex-col justify-between">
-      
+
       {/* Top Navbar */}
       <header className="bg-white border-b border-gray-100 py-4 px-6 md:px-12 flex items-center justify-between shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
         <div className="flex items-center gap-3">
           <MedicalBriefcaseIcon />
           <span className="font-semibold text-lg text-blue-700 font-sans tracking-tight">MediClear Enterprise</span>
         </div>
-        
+
         <div className="flex items-center gap-4 text-slate-500">
           {/* Language Selector */}
           <div className="flex items-center gap-1.5 border border-gray-200 rounded-lg px-2 py-1 bg-white hover:bg-slate-50 transition-colors">
@@ -414,7 +461,7 @@ const ConsumerPortal = () => {
               <option value="kn">ಕನ್ನಡ (KN)</option>
             </select>
           </div>
-          
+
           <button className="hover:text-blue-600 transition-colors p-1 cursor-pointer" title="Security Integrity">
             <ShieldCheck size={20} />
           </button>
@@ -426,7 +473,7 @@ const ConsumerPortal = () => {
 
       {/* Main Viewport */}
       <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-12 md:py-16 flex flex-col items-center justify-center">
-        
+
         {/* Centered Hero Icon */}
         <div className="w-16 h-16 bg-[#e6efff] rounded-2xl flex items-center justify-center mb-6 shadow-sm shadow-blue-100">
           <ShieldCheck size={32} className="text-blue-600" />
@@ -442,7 +489,7 @@ const ConsumerPortal = () => {
 
         {/* Verification Card */}
         <div className="w-full max-w-2xl bg-white rounded-[24px] border border-gray-100 shadow-[0_10px_30px_rgba(0,0,0,0.02)] p-6 md:p-8 mb-8">
-          
+
           {/* QR Scanner Container */}
           {isScanning && (
             <div className="mb-6 space-y-4">
@@ -480,7 +527,7 @@ const ConsumerPortal = () => {
                 required
                 placeholder={t.enter_serial}
                 value={serial}
-                onChange={e => setSerial(e.target.value)}
+                onChange={e => { setSerial(e.target.value); setQrSig(''); }}
                 className="w-full bg-transparent text-slate-800 text-sm md:text-base placeholder-slate-400 focus:outline-none font-mono ml-3"
               />
             </div>
@@ -491,16 +538,15 @@ const ConsumerPortal = () => {
                 <button
                   type="button"
                   onClick={isScanning ? stopScanning : startScanning}
-                  className={`px-5 py-2.5 font-semibold rounded-xl text-sm transition-all flex items-center gap-2 cursor-pointer ${
-                    isScanning 
-                      ? 'bg-red-50 text-red-600 hover:bg-red-100' 
-                      : 'bg-[#e6efff] hover:bg-[#dbe7ff] text-blue-600'
-                  }`}
+                  className={`px-5 py-2.5 font-semibold rounded-xl text-sm transition-all flex items-center gap-2 cursor-pointer ${isScanning
+                    ? 'bg-red-50 text-red-600 hover:bg-red-100'
+                    : 'bg-[#e6efff] hover:bg-[#dbe7ff] text-blue-600'
+                    }`}
                 >
                   <QrCode size={16} />
                   {isScanning ? 'Cancel' : 'Scan QR'}
                 </button>
-                
+
                 <button
                   type="button"
                   onClick={handleSimulateScan}
@@ -542,23 +588,142 @@ const ConsumerPortal = () => {
         {/* Verification Ledger result */}
         {verification && (
           <div className="w-full max-w-2xl space-y-6 animate-fade-in mb-8">
-            
+
             {/* Safety Status card */}
-            <div className={`p-6 rounded-2xl border text-center space-y-3 ${
-              verification.safety_status === 'Authentic'
-                ? 'bg-emerald-50/55 border-emerald-100 text-emerald-800'
-                : 'bg-red-50/55 border-red-100 text-red-800'
-            }`}>
+            <div className={`p-6 rounded-2xl border text-center space-y-3 ${verification.safety_status === 'Authentic'
+              ? 'bg-emerald-50/55 border-emerald-100 text-emerald-800'
+              : verification.safety_status === 'Suspicious'
+              ? 'bg-amber-50/75 border-amber-200 text-amber-900'
+              : 'bg-red-50/55 border-red-100 text-red-800'
+              }`}>
               <span className="text-xs uppercase tracking-wider font-semibold block opacity-75">{t.safety_eval}</span>
               <div className="flex items-center justify-center gap-2">
-                {verification.safety_status === 'Authentic' 
-                  ? <CheckCircle size={28} className="text-emerald-600" /> 
-                  : <AlertTriangle size={28} className="text-red-600 pulse-indicator" />
+                {verification.safety_status === 'Authentic'
+                  ? <CheckCircle size={28} className="text-emerald-600" />
+                  : <AlertTriangle size={28} className={`${verification.safety_status === 'Suspicious' ? 'text-amber-600' : 'text-red-600'} pulse-indicator`} />
                 }
                 <span className="text-2xl font-bold">{verification.safety_status}</span>
               </div>
               <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">{verification.safety_message}</p>
             </div>
+
+            {/* 3-Layer Verification Breakdown */}
+            {verification.checks && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className={`p-4 rounded-2xl border space-y-1.5 ${
+                  verification.checks.digital_identity.status === 'pass'
+                    ? 'bg-emerald-50/50 border-emerald-200'
+                    : verification.checks.digital_identity.status === 'warn'
+                    ? 'bg-amber-50/50 border-amber-200'
+                    : 'bg-red-50/60 border-red-200'
+                }`}>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">1. Digital Identity</span>
+                  <div className="text-xs font-bold text-slate-900">{verification.checks.digital_identity.label}</div>
+                  <p className="text-[11px] text-slate-600 leading-snug">{verification.checks.digital_identity.detail}</p>
+                </div>
+
+                <div className={`p-4 rounded-2xl border space-y-1.5 ${
+                  verification.checks.batch_and_ai.status === 'pass'
+                    ? 'bg-emerald-50/50 border-emerald-200'
+                    : verification.checks.batch_and_ai.status === 'warn'
+                    ? 'bg-amber-50/50 border-amber-200'
+                    : 'bg-red-50/60 border-red-200'
+                }`}>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">2. Batch & AI Telemetry</span>
+                  <div className="text-xs font-bold text-slate-900">{verification.checks.batch_and_ai.label}</div>
+                  <p className="text-[11px] text-slate-600 leading-snug">{verification.checks.batch_and_ai.detail}</p>
+                </div>
+
+                <div className="p-4 rounded-2xl border bg-white border-slate-200/80 space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">3. Custody & Packaging</span>
+                  <div className="text-xs font-bold text-slate-900">
+                    {verification.checks.supply_chain.current_owner_name} ({verification.checks.supply_chain.current_owner_role})
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-snug">
+                    Status: {verification.checks.supply_chain.custody_status} • Ref Box: {verification.medicine?.has_reference_image ? 'Uploaded Photo' : 'SKU Blueprint'}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Medicine Supply Chain GPS Tracking Map */}
+            {timeline.length > 0 && (
+              <div className="p-6 md:p-8 bg-white rounded-2xl border border-gray-100 shadow-[0_4px_12px_rgba(0,0,0,0.01)] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                  <h2 className="text-sm font-semibold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                    <Compass size={18} className="text-blue-600" />
+                    Medicine Supply Chain Journey (GPS Tracked)
+                  </h2>
+                  {(routeMeta?.origin_location || routeMeta?.destination_location) && (
+                    <div className="text-[11px] text-slate-600 flex items-center gap-1.5 flex-wrap">
+                      {routeMeta.origin_location && (
+                        <span className="px-2 py-0.5 bg-blue-50 text-blue-700 rounded-md font-medium">
+                          From: {routeMeta.origin_location}
+                        </span>
+                      )}
+                      {routeMeta.origin_location && routeMeta.destination_location && <span>→</span>}
+                      {routeMeta.destination_location && (
+                        <span className="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md font-medium">
+                          To: {routeMeta.destination_location}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <GeoMap
+                  height="240px"
+                  emptyText="No GPS coordinates recorded for this shipment yet."
+                  markers={[
+                    ...timeline
+                      .filter((ev) => ev.coordinates)
+                      .map((ev) => ({
+                        lat: ev.coordinates.lat,
+                        lng: ev.coordinates.lng,
+                        title: `${ev.action} — ${ev.location}`,
+                        subtitle: `${ev.actor_name} (${ev.role})`,
+                        meta: new Date(ev.timestamp).toLocaleString(),
+                        color:
+                          ev.action === 'Received'
+                            ? '#10b981'
+                            : ev.action === 'Shipped'
+                            ? '#2563eb'
+                            : '#f59e0b',
+                      })),
+                    ...(routeMeta?.destination_coordinates && !timeline.some((ev) => ev.action === 'Received')
+                      ? [{
+                          lat: routeMeta.destination_coordinates.lat,
+                          lng: routeMeta.destination_coordinates.lng,
+                          title: `Planned Destination — ${routeMeta.destination_location || 'Recipient Node'}`,
+                          subtitle: 'Expected Delivery Hub',
+                          color: '#10b981',
+                        }]
+                      : []),
+                  ]}
+                  routePoints={timeline
+                    .filter((ev) => ev.coordinates)
+                    .map((ev) => [ev.coordinates.lat, ev.coordinates.lng])}
+                  plannedRoute={
+                    routeMeta?.origin_coordinates && routeMeta?.destination_coordinates
+                      ? [
+                          [routeMeta.origin_coordinates.lat, routeMeta.origin_coordinates.lng],
+                          [routeMeta.destination_coordinates.lat, routeMeta.destination_coordinates.lng],
+                        ]
+                      : []
+                  }
+                />
+                <div className="space-y-2 pt-1">
+                  {timeline.map((ev, i) => (
+                    <div key={i} className="flex items-center justify-between text-xs bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2">
+                      <div>
+                        <span className="font-bold text-slate-800">{ev.action}</span>
+                        <span className="text-slate-500 ml-2">• {ev.location} ({ev.actor_name})</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 font-mono">{new Date(ev.timestamp).toLocaleDateString()}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Medicine Metadata */}
             <div className="p-6 md:p-8 bg-white rounded-2xl border border-gray-100 shadow-[0_4px_12px_rgba(0,0,0,0.01)] space-y-5">
@@ -566,7 +731,7 @@ const ConsumerPortal = () => {
                 <ShieldCheck size={18} className="text-blue-500" />
                 {t.composition}
               </h2>
-              
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-sans text-xs">
                 <div className="bg-slate-50/70 p-4 border border-slate-100 rounded-xl space-y-1">
                   <span className="text-slate-400 block uppercase font-semibold tracking-wider text-[10px]">Medicine Brand</span>
@@ -641,7 +806,7 @@ const ConsumerPortal = () => {
                     <textarea
                       rows="2" required placeholder="Add comments on verification speed or package condition..."
                       value={feedback.comments}
-                      onChange={e => setFeedback({...feedback, comments: e.target.value})}
+                      onChange={e => setFeedback({ ...feedback, comments: e.target.value })}
                       className="w-full px-4 py-3 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all resize-none"
                     />
                   </div>
@@ -672,43 +837,113 @@ const ConsumerPortal = () => {
                   <input
                     type="email" placeholder="Your Email (Optional)"
                     value={reportForm.email}
-                    onChange={e => setReportForm({...reportForm, email: e.target.value})}
+                    onChange={e => setReportForm({ ...reportForm, email: e.target.value })}
                     className="px-4 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
                   />
                   <input
                     type="text" placeholder="Your Phone (Optional)"
                     value={reportForm.phone}
-                    onChange={e => setReportForm({...reportForm, phone: e.target.value})}
+                    onChange={e => setReportForm({ ...reportForm, phone: e.target.value })}
                     className="px-4 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">{t.location}</label>
-                  <input
-                    type="text" required placeholder="Hospital / City pharmacy name"
-                    value={reportForm.location_name}
-                    onChange={e => setReportForm({...reportForm, location_name: e.target.value})}
-                    className="w-full px-4 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
-                  />
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Pin Pharmacy / Suspect Location on Map</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const { coords, errorMessage } = await getBrowserCoordinatesDetailed();
+                      if (coords) {
+                        const lat = Number(coords.latitude.toFixed(6));
+                        const lng = Number(coords.longitude.toFixed(6));
+                        setReportForm((prev) => ({ ...prev, lat, lng }));
+                        setReportMapFocus({ lat, lng, key: Date.now() });
+                        const place = await reverseGeocode(lat, lng);
+                        setReportForm((prev) => ({
+                          ...prev,
+                          location_name: place,
+                        }));
+                      } else if (errorMessage) {
+                        setError(errorMessage);
+                      }
+                    }}
+                    className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    Use My GPS
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">Lat / Lng coordinates</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number" step="any" required placeholder="Lat"
-                      value={reportForm.lat}
-                      onChange={e => setReportForm({...reportForm, lat: parseFloat(e.target.value) || 0.0})}
-                      className="w-full px-2 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 text-center focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
+
+                {/* Interactive map lets consumers pin suspect pharmacies or shops via click, GPS, or search */}
+                <GeoMap
+                  height="190px"
+                  focusPoint={reportMapFocus}
+                  onMapClick={async ({ lat, lng }) => {
+                    const roundedLat = Number(lat.toFixed(6));
+                    const roundedLng = Number(lng.toFixed(6));
+                    setReportForm((prev) => ({ ...prev, lat: roundedLat, lng: roundedLng }));
+                    const place = await reverseGeocode(roundedLat, roundedLng);
+                    setReportForm((prev) => ({ ...prev, location_name: place }));
+                  }}
+                  markers={
+                    reportForm.lat !== '' &&
+                    reportForm.lng !== '' &&
+                    Number.isFinite(parseFloat(reportForm.lat)) &&
+                    Number.isFinite(parseFloat(reportForm.lng))
+                      ? [
+                          {
+                            lat: parseFloat(reportForm.lat),
+                            lng: parseFloat(reportForm.lng),
+                            title: reportForm.location_name || 'Suspect Incident Location',
+                            subtitle: 'Reported Counterfeit Pin',
+                            color: '#dc2626',
+                          },
+                        ]
+                      : []
+                  }
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">{t.location}</label>
+                    <LocationSearchInput
+                      value={reportForm.location_name}
+                      required
+                      placeholder="Type city/pharmacy, use GPS, or click map"
+                      onChange={(val) => setReportForm({ ...reportForm, location_name: val })}
+                      onSelect={(item) => {
+                        setError('');
+                        setReportForm((prev) => ({
+                          ...prev,
+                          location_name: item.displayName,
+                          lat: item.lat,
+                          lng: item.lng,
+                        }));
+                        setReportMapFocus({ lat: item.lat, lng: item.lng, key: Date.now() });
+                      }}
+                      onError={setError}
+                      inputClassName="flex-1 px-4 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
+                      buttonClassName="px-3 py-2.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-gray-200 rounded-xl cursor-pointer"
                     />
-                    <input
-                      type="number" step="any" required placeholder="Lng"
-                      value={reportForm.lng}
-                      onChange={e => setReportForm({...reportForm, lng: parseFloat(e.target.value) || 0.0})}
-                      className="w-full px-2 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 text-center focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
-                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">Lat / Lng coordinates</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number" step="any" placeholder="Lat"
+                        value={reportForm.lat}
+                        onChange={e => setReportForm({ ...reportForm, lat: e.target.value })}
+                        className="w-full px-2 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 text-center focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
+                      />
+                      <input
+                        type="number" step="any" placeholder="Lng"
+                        value={reportForm.lng}
+                        onChange={e => setReportForm({ ...reportForm, lng: e.target.value })}
+                        className="w-full px-2 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 text-center focus:outline-none focus:border-blue-500 focus:bg-white transition-all"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -718,7 +953,7 @@ const ConsumerPortal = () => {
                 <textarea
                   rows="3" required placeholder="Detail the packaging abnormalities..."
                   value={reportForm.description}
-                  onChange={e => setReportForm({...reportForm, description: e.target.value})}
+                  onChange={e => setReportForm({ ...reportForm, description: e.target.value })}
                   className="w-full px-4 py-2.5 text-xs bg-slate-50 border border-gray-200 rounded-xl text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition-all resize-none"
                 />
               </div>

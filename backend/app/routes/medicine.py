@@ -1,16 +1,23 @@
+import asyncio
 import csv
 import io
+import os
+import re
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from bson import ObjectId
+from PIL import Image
 
 from app.core.database import get_database
+from app.core.security import sign_serial
 from app.routes.auth import require_role, log_activity, get_approved_user
 from app.models.user import UserRole
 from app.models.medicine import MedicineCreate, MedicineResponse
 from app.models.batch import BatchCreate, BatchResponse, BatchStatus
 from app.services.qr_service import QRService
+
+REFERENCE_UPLOAD_DIR = os.path.join("app", "uploads", "references")
 
 router = APIRouter()
 
@@ -54,8 +61,49 @@ async def list_catalog():
         catalog.append(item)
     return catalog
 
-# ----------------- Batches & QR Serialization -----------------
 
+@router.post("/catalog/{sku}/reference-image")
+async def upload_medicine_reference_image(
+    sku: str,
+    file: UploadFile = File(...),
+    user: dict = Depends(require_role([UserRole.MANUFACTURER]))
+):
+    """Upload a real genuine packaging reference photo for OpenCV verification."""
+    db = get_database()
+    med = await db.medicines.find_one({"sku": sku})
+    if not med:
+        raise HTTPException(status_code=404, detail=f"Medicine SKU '{sku}' not found in catalog.")
+
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="Reference file must be an image.")
+
+    image_bytes = await file.read()
+    try:
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid or corrupted image file.")
+
+    os.makedirs(REFERENCE_UPLOAD_DIR, exist_ok=True)
+    safe_sku = re.sub(r"[^A-Za-z0-9_-]", "_", sku)
+    ref_path = os.path.join(REFERENCE_UPLOAD_DIR, f"{safe_sku}.png")
+    img.save(ref_path, format="PNG")
+
+    await db.medicines.update_one(
+        {"sku": sku},
+        {"$set": {"package_image_url": ref_path}}
+    )
+
+    await log_activity(
+        username=user["username"],
+        role=user["role"],
+        action="MEDICINE_REFERENCE_UPLOAD",
+        details=f"Uploaded genuine packaging reference image for SKU {sku}",
+        user_id=str(user["_id"])
+    )
+    return {"message": f"Reference image saved for SKU {sku}.", "package_image_url": ref_path}
+
+# ----------------- Batches & QR Serialization -----------------
+#request qr batch list
 async def generate_batch_serials_and_qrs(batch_num: str, sku: str, quantity: int) -> List[str]:
     """
     Generates unique serial numbers for a batch.
@@ -75,6 +123,7 @@ async def generate_batch_serials_and_qrs(batch_num: str, sku: str, quantity: int
         # Insert a scan ledger record for tracking scanning history
         scans_to_insert.append({
             "serial_number": serial,
+            "qr_signature": sign_serial(serial),
             "batch_number": batch_num,
             "sku": sku,
             "scan_count": 0,
@@ -231,7 +280,19 @@ async def list_batches(
         batches.append(b)
     return batches
 
-# Get single batch details & generate QR downloads
+def _generate_batch_qrs_sync(serial_numbers: List[str]) -> list:
+    qrs = []
+    for s in serial_numbers[:50]:  # Limit base64s to first 50 to avoid bloated payloads
+        sig = sign_serial(s)
+        qrs.append({
+            "serial": s,
+            "signature": sig,
+            "qr_base64": QRService.generate_qr_base64(s, signature=sig),
+        })
+    return qrs
+
+
+# Get single batch details & generate QR downloads build qr url
 @router.get("/batches/{batch_num}")
 async def get_batch_details(
     batch_num: str,
@@ -244,13 +305,8 @@ async def get_batch_details(
         
     batch["_id"] = str(batch["_id"])
     
-    # Retrieve QR codes (base64 string list) for visual listing
-    qrs = []
-    for s in batch["serial_numbers"][:50]:  # Limit base64s to first 50 to avoid bloated payloads
-        qrs.append({
-            "serial": s,
-            "qr_base64": QRService.generate_qr_base64(s)
-        })
+    # Offload CPU-bound PNG encoding from the async event loop
+    qrs = await asyncio.to_thread(_generate_batch_qrs_sync, batch["serial_numbers"])
         
     return {
         "batch": batch,
@@ -271,5 +327,6 @@ async def get_qr_download(
     if not batch:
         raise HTTPException(status_code=404, detail="Serial not found in specified batch.")
         
-    qr_base64 = QRService.generate_qr_base64(serial)
-    return {"serial": serial, "qr_base64": qr_base64}
+    sig = sign_serial(serial)
+    qr_base64 = QRService.generate_qr_base64(serial, signature=sig)
+    return {"serial": serial, "signature": sig, "qr_base64": qr_base64}

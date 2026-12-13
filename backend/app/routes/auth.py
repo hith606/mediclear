@@ -251,7 +251,7 @@ async def get_pending_users(
     user: dict = Depends(require_role([UserRole.REGULATOR]))
 ):
     db = get_database()
-    cursor = db.users.find({"status": UserStatus.PENDING})
+    cursor = db.users.find({"status": UserStatus.PENDING}, {"profile_picture": 0, "hashed_password": 0})
     pending_users = []
     async for u in cursor:
         u["_id"] = str(u["_id"])
@@ -317,7 +317,7 @@ async def get_approved_partners(
     query = {"status": UserStatus.APPROVED.value}
     if role:
         query["role"] = role
-    cursor = db.users.find(query)
+    cursor = db.users.find(query, {"profile_picture": 0, "hashed_password": 0})
     partners = []
     async for u in cursor:
         u["_id"] = str(u["_id"])

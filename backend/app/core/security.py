@@ -1,8 +1,28 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any, Union
+import hashlib
+import hmac
+from typing import Any, Optional, Union
 import jwt
 from bcrypt import hashpw, gensalt, checkpw
 from app.core.config import settings
+
+
+def sign_serial(serial_number: str) -> str:
+    """Create a compact HMAC-SHA256 signature for a unit serial number."""
+    digest = hmac.new(
+        settings.SECRET_KEY.encode('utf-8'),
+        serial_number.encode('utf-8'),
+        hashlib.sha256,
+    ).hexdigest()
+    return digest[:16]
+
+
+def verify_serial_signature(serial_number: str, signature: Optional[str], expected_signature: Optional[str] = None) -> bool:
+    """Verify a QR serial signature in constant time."""
+    if not signature:
+        return False
+    target = expected_signature or sign_serial(serial_number)
+    return hmac.compare_digest(signature.strip(), target)
 
 def get_password_hash(password: str) -> str:
     # bcrypt requires bytes

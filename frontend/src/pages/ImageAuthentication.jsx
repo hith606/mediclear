@@ -5,6 +5,7 @@ import { Image, Upload, ShieldCheck, HelpCircle, Layers, AlertCircle, FileText }
 const ImageAuthentication = () => {
   const [catalog, setCatalog] = useState([]);
   const [sku, setSku] = useState('');
+  const [batchNumber, setBatchNumber] = useState('');
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   
@@ -49,6 +50,9 @@ const ImageAuthentication = () => {
     if (sku) {
       formData.append('medicine_sku', sku);
     }
+    if (batchNumber.trim()) {
+      formData.append('batch_number', batchNumber.trim());
+    }
 
     try {
       const res = await api.opencv.verifyPackage(formData);
@@ -86,9 +90,26 @@ const ImageAuthentication = () => {
                 onChange={e => setSku(e.target.value)}
                 className="w-full px-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 cursor-pointer"
               >
-                <option value="">-- No specific catalog matching (Simulated template comparison) --</option>
-                {catalog.map(c => <option key={c.sku} value={c.sku}>{c.name} ({c.sku})</option>)}
+                <option value="">-- No specific catalog matching (Fallback baseline) --</option>
+                {catalog.map(c => (
+                  <option key={c.sku} value={c.sku}>
+                    {c.name} ({c.sku}) {c.package_image_url ? '— Real Ref Photo' : '— Blueprint'}
+                  </option>
+                ))}
               </select>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                Expected Batch Number (Optional — OCR Cross-Check)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. B-ASP-001"
+                value={batchNumber}
+                onChange={e => setBatchNumber(e.target.value)}
+                className="w-full px-4 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 font-mono"
+              />
             </div>
 
             <div className="border-2 border-dashed border-slate-200 hover:border-blue-400 bg-slate-50/50 rounded-xl p-8 text-center transition-colors relative overflow-hidden min-h-[220px] flex items-center justify-center">
@@ -146,6 +167,20 @@ const ImageAuthentication = () => {
                     : 'bg-red-50 text-red-700 border-red-200 pulse-indicator'
                 }`}>
                   {result.verdict}
+                </div>
+                <div className="pt-1 flex justify-center gap-2 flex-wrap">
+                  <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                    Reference: {result.reference_mode === 'uploaded_photo' ? 'Real Manufacturer Photo' : result.reference_mode === 'synthetic_blueprint' ? 'Synthetic SKU Blueprint' : 'Self Baseline'}
+                  </span>
+                  <span className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                    result.ocr_status === 'matched'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : result.ocr_status === 'mismatch'
+                      ? 'bg-red-50 text-red-700 border-red-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                  }`}>
+                    OCR: {result.ocr_status || 'N/A'}
+                  </span>
                 </div>
               </div>
 

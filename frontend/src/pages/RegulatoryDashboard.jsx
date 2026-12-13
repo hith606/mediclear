@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../services/api';
+import { api, getCachedData, setCachedData } from '../services/api';
+import GeoMap from '../components/GeoMap';
 import { 
   ShieldAlert, AlertTriangle, AlertCircle, FileText, Download, 
   Map, TrendingUp, BarChart as ChartIcon, Search
@@ -12,31 +13,39 @@ import {
 const COLORS = ['#10b981', '#ef4444'];
 
 const RegulatoryDashboard = () => {
-  const [stats, setStats] = useState(null);
-  const [highRisk, setHighRisk] = useState([]);
-  const [mapPoints, setMapPoints] = useState([]);
-  const [chartData, setChartData] = useState(null);
+  const cached = getCachedData('regulatory:dashboard');
+  const [stats, setStats] = useState(() => cached?.stats ?? null);
+  const [highRisk, setHighRisk] = useState(() => cached?.highRisk ?? []);
+  const [mapPoints, setMapPoints] = useState(() => cached?.mapPoints ?? []);
+  const [chartData, setChartData] = useState(() => cached?.chartData ?? null);
   const [recallBatchNum, setRecallBatchNum] = useState('');
   
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !cached);
   const [recallLoading, setRecallLoading] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
 
   const loadData = async () => {
-    setLoading(true);
+    if (!getCachedData('regulatory:dashboard')) {
+      setLoading(true);
+    }
     try {
-      const statsRes = await api.regulatory.getStats();
+      const [statsRes, riskRes, mapRes, chartRes] = await Promise.all([
+        api.regulatory.getStats(),
+        api.regulatory.getHighRisk(),
+        api.regulatory.getMapPoints(),
+        api.regulatory.getStatistics(),
+      ]);
       setStats(statsRes.data);
-
-      const riskRes = await api.regulatory.getHighRisk();
       setHighRisk(riskRes.data);
-
-      const mapRes = await api.regulatory.getMapPoints();
       setMapPoints(mapRes.data);
-
-      const chartRes = await api.regulatory.getStatistics();
       setChartData(chartRes.data);
+      setCachedData('regulatory:dashboard', {
+        stats: statsRes.data,
+        highRisk: riskRes.data,
+        mapPoints: mapRes.data,
+        chartData: chartRes.data,
+      });
     } catch (err) {
       console.error(err);
     } finally {
@@ -248,10 +257,25 @@ const RegulatoryDashboard = () => {
               Incident Geolocation Feed
             </h3>
             <p className="text-xs text-slate-500">
-              Real-time feed of suspicious verification logs and reported counterfeit coords.
+              Real-time map & feed of suspicious verification logs and reported counterfeit GPS coordinates.
             </p>
 
-            <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+            <GeoMap
+              height="210px"
+              emptyText="No incident GPS coordinates logged yet."
+              markers={mapPoints
+                .filter((p) => typeof p.latitude === 'number' && typeof p.longitude === 'number')
+                .map((p) => ({
+                  lat: p.latitude,
+                  lng: p.longitude,
+                  title: `${p.medicine_name} (${p.risk_level})`,
+                  subtitle: p.location_name,
+                  meta: `${p.serial_number} • ${new Date(p.created_at).toLocaleDateString()}`,
+                  color: p.risk_level === 'Critical' ? '#dc2626' : '#f59e0b',
+                }))}
+            />
+
+            <div className="space-y-3 max-h-[240px] overflow-y-auto pr-1">
               {mapPoints.map((point) => (
                 <div key={point.report_id} className="p-3 bg-slate-50 border border-slate-200/80 rounded-xl space-y-1">
                   <div className="flex justify-between items-center text-xs">

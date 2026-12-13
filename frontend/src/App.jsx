@@ -1,27 +1,34 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
 // Layout & Protected Rules
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 
-// Pages
-import Login from './pages/Login';
-import Register from './pages/Register';
-import ResetPassword from './pages/ResetPassword';
-import Dashboard from './pages/Dashboard';
-import BatchRegistration from './pages/BatchRegistration';
-import BatchDetails from './pages/BatchDetails';
-import SupplyChainTracking from './pages/SupplyChainTracking';
-import ImageAuthentication from './pages/ImageAuthentication';
-import ConsumerPortal from './pages/ConsumerPortal';
-import RegulatoryDashboard from './pages/RegulatoryDashboard';
-import AICounterfeitDetection from './pages/AICounterfeitDetection';
+// Route-level code splitting for faster navigation & smaller initial bundle
+const Login = lazy(() => import('./pages/Login'));
+const Register = lazy(() => import('./pages/Register'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const BatchRegistration = lazy(() => import('./pages/BatchRegistration'));
+const BatchDetails = lazy(() => import('./pages/BatchDetails'));
+const SupplyChainTracking = lazy(() => import('./pages/SupplyChainTracking'));
+const ImageAuthentication = lazy(() => import('./pages/ImageAuthentication'));
+const ConsumerPortal = lazy(() => import('./pages/ConsumerPortal'));
+const RegulatoryDashboard = lazy(() => import('./pages/RegulatoryDashboard'));
+const AICounterfeitDetection = lazy(() => import('./pages/AICounterfeitDetection'));
+
+const PageLoader = () => (
+  <div className="flex items-center justify-center min-h-[50vh]">
+    <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+  </div>
+);
 
 function App() {
   return (
     <Router>
-      <Routes>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
         {/* Public Unauthenticated Identity Paths */}
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
@@ -111,6 +118,7 @@ function App() {
         {/* Catch-all redirects */}
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
+      </Suspense>
     </Router>
   );
 }

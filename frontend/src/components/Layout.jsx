@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { api } from '../services/api';
+import { api, clearApiCache } from '../services/api';
 import { 
   ShieldCheck, LayoutDashboard, Database, QrCode, 
   Truck, HelpCircle, FileText, AlertTriangle, 
@@ -11,16 +11,17 @@ import {
 const Layout = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [user, setUser] = useState(null);
-
-  useEffect(() => {
-    const userString = localStorage.getItem('user');
-    if (userString) {
-      setUser(JSON.parse(userString));
+  const [user, setUser] = useState(() => {
+    try {
+      const userString = localStorage.getItem('user');
+      return userString ? JSON.parse(userString) : null;
+    } catch {
+      return null;
     }
-  }, []);
+  });
 
   const handleLogout = () => {
+    clearApiCache();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     navigate('/login');

@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../services/api';
+import { api, getCachedData, setCachedData } from '../services/api';
 import { Sparkles, ShieldAlert, Cpu, Calculator, AlertTriangle, AlertCircle } from 'lucide-react';
 
 const AICounterfeitDetection = () => {
-  const [anomalies, setAnomalies] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cachedAnomalies = getCachedData('ai:anomalies');
+  const [anomalies, setAnomalies] = useState(() => cachedAnomalies ?? []);
+  const [loading, setLoading] = useState(() => !cachedAnomalies);
 
   // Risk Calculator State
   const [calcForm, setCalcForm] = useState({
@@ -17,10 +18,13 @@ const AICounterfeitDetection = () => {
   const [calcLoading, setCalcLoading] = useState(false);
 
   const loadData = async () => {
-    setLoading(true);
+    if (!getCachedData('ai:anomalies')) {
+      setLoading(true);
+    }
     try {
       const res = await api.ai.getAnomalies();
       setAnomalies(res.data);
+      setCachedData('ai:anomalies', res.data);
     } catch (err) {
       console.error(err);
     } finally {

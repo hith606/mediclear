@@ -10,7 +10,7 @@ logger = logging.getLogger("mediclear.opencv")
 
 # Try to import easyocr, with a fallback flag
 try:
-    import easyocr
+    import easyocr  # type: ignore
     EASYOCR_AVAILABLE = True
 except ImportError:
     EASYOCR_AVAILABLE = False
@@ -81,13 +81,19 @@ class OpenCVService:
         return template_path
 
     @classmethod
-    def process_and_compare(cls, uploaded_image_bytes: bytes, reference_image_path: str = None, medicine_profile: dict = None) -> dict:
+    def process_and_compare(
+        cls,
+        uploaded_image_bytes: bytes,
+        reference_image_path: str = None,
+        medicine_profile: dict = None,
+        expected_batch: dict = None,
+    ) -> dict:
         """
         Compares uploaded medicine packaging image against a reference image using:
         1. Color histogram correlation
         2. ORB feature matching (keypoint counts & matches)
         3. Contour analysis (detecting package edge anomalies, tears/tampering)
-        4. EasyOCR label reading (extracting Batch, Expiry dates)
+        4. EasyOCR label reading cross-checked against medicine_profile and expected_batch
         """
         # Load uploaded image into OpenCV
         nparr = np.frombuffer(uploaded_image_bytes, np.uint8)
@@ -96,9 +102,19 @@ class OpenCVService:
         if img_upload is None:
             raise ValueError("Invalid image format or corrupted file.")
  
-        # If no reference path is provided but we have medicine metadata, generate blueprint
+        # Resolve reference image: prefer real manufacturer upload, else synthetic SKU blueprint
         ref_exists = False
-        if not reference_image_path and medicine_profile:
+        reference_mode = "self_fallback"
+        if reference_image_path and os.path.exists(reference_image_path):
+            try:
+                img_ref = cv2.imread(reference_image_path, cv2.IMREAD_COLOR)
+                if img_ref is not None:
+                    ref_exists = True
+                    reference_mode = "uploaded_photo"
+            except Exception as e:
+                logger.warning(f"Could not load uploaded reference image from {reference_image_path}: {e}")
+
+        if not ref_exists and medicine_profile:
             try:
                 sku = medicine_profile.get("sku", "UNKNOWN")
                 name = medicine_profile.get("name", "Generic Medicine")
@@ -107,7 +123,7 @@ class OpenCVService:
                 formulation = medicine_profile.get("formulation", "Tablet")
                 active_ingredients = medicine_profile.get("active_ingredients", [])
                 
-                reference_image_path = cls.generate_reference_template(
+                blueprint_path = cls.generate_reference_template(
                     sku=sku,
                     name=name,
                     generic_name=generic_name,
@@ -115,23 +131,16 @@ class OpenCVService:
                     formulation=formulation,
                     active_ingredients=active_ingredients
                 )
-            except Exception as ex:
-                logger.error(f"Failed to generate template blueprint: {ex}")
-
-        if reference_image_path:
-            try:
-                img_ref = cv2.imread(reference_image_path, cv2.IMREAD_COLOR)
+                img_ref = cv2.imread(blueprint_path, cv2.IMREAD_COLOR)
                 if img_ref is not None:
                     ref_exists = True
-            except Exception as e:
-                logger.warning(f"Could not load reference image from {reference_image_path}: {e}")
+                    reference_mode = "synthetic_blueprint"
+            except Exception as ex:
+                logger.error(f"Failed to generate template blueprint: {ex}")
  
-        # If reference image doesn't exist, build a synthetic one for comparison
+        # If neither uploaded reference nor SKU blueprint exists, build blurred comparison baseline
         if not ref_exists:
-            # Let's generate a slightly shifted/blurred version as our reference
-            # to show an actual comparison occurring.
             img_ref = cv2.GaussianBlur(img_upload, (5, 5), 0)
-            # Add some minor noise
             noise = np.random.normal(0, 5, img_upload.shape).astype(np.uint8)
             img_ref = cv2.add(img_ref, noise)
 
@@ -209,66 +218,89 @@ class OpenCVService:
         # A genuine match should have at least 12 geometrically consistent features.
         is_wrong_image = (good_matches_count < 12)
 
-        # 4. OCR text extraction
+        # 4. OCR text extraction & real DB cross-check (no fake hardcoded batch strings)
         ocr_text = ""
         extracted_fields = {}
         reader = cls.get_ocr_reader()
+        ocr_ran = False
 
         if reader is not None and not is_wrong_image:
+            ocr_ran = True
             try:
-                # Run OCR on gray image to improve accuracy
                 results = reader.readtext(gray)
                 ocr_text = " ".join([res[1] for res in results])
             except Exception as e:
                 logger.error(f"EasyOCR parsing failed: {e}")
                 ocr_text = ""
-        
-        # Simulation fallback or mock extraction if OCR fails/is empty
-        if not ocr_text:
-            if medicine_profile and not is_wrong_image:
-                sku = medicine_profile.get("sku", "SKU")
-                name = medicine_profile.get("name", "Medicine")
-                strength = medicine_profile.get("strength", "N/A")
-                formulation = medicine_profile.get("formulation", "Tablet")
-                generic = medicine_profile.get("generic_name", "Formula")
-                ocr_text = f"Rx {name} {formulation} {strength} BATCH NO: MC-{sku}-8812 EXPIRY DATE: 12/2028 MANUFACTURER: PharmaCorp Lic: 918/A"
-            else:
-                ocr_text = "No matching pharmaceutical text labels detected on image."
-            logger.info("Using simulated OCR response due to lack of text output/wrong image.")
 
-        # Extract useful data using regex
+        if reader is None:
+            raw_text = "EasyOCR not installed in environment; visual packaging checks applied."
+            ocr_status = "unavailable"
+        elif is_wrong_image:
+            raw_text = "Skipped OCR: uploaded image did not match reference packaging features."
+            ocr_status = "mismatch"
+        elif not ocr_text.strip():
+            raw_text = "No readable pharmaceutical text detected on package image."
+            ocr_status = "unreadable"
+        else:
+            raw_text = ocr_text
+            ocr_status = "extracted"
+
+        # Extract useful fields using regex
         batch_match = re.search(r'(?:BATCH|B\.?No\.?|LOT)[:\s]+([A-Z0-9\-]+)', ocr_text, re.IGNORECASE)
-        expiry_match = re.search(r'(?:EXP|EXPIRY|EXP\.?DATE)[:\s]+(\d{2}[-/\s]\d{4}|\d{2}[-/\s]\d{2})', ocr_text, re.IGNORECASE)
+        expiry_match = re.search(r'(?:EXP|EXPIRY|EXP\.?DATE)[:\s]+(\d{2,4}[-/\s]\d{2,4}(?:[-/\s]\d{2,4})?)', ocr_text, re.IGNORECASE)
         strength_match = re.search(r'(\d+\s*(?:mg|ml|mcg))', ocr_text, re.IGNORECASE)
 
-        extracted_fields["batch_number"] = batch_match.group(1) if batch_match else "Unknown"
-        extracted_fields["expiry_date"] = expiry_match.group(1) if expiry_match else "Unknown"
-        extracted_fields["strength"] = strength_match.group(1) if strength_match else "Unknown"
-        extracted_fields["raw_text"] = ocr_text
+        extracted_batch = batch_match.group(1) if batch_match else "Unknown"
+        extracted_expiry = expiry_match.group(1) if expiry_match else "Unknown"
+        extracted_strength = strength_match.group(1) if strength_match else "Unknown"
+
+        extracted_fields["batch_number"] = extracted_batch
+        extracted_fields["expiry_date"] = extracted_expiry
+        extracted_fields["strength"] = extracted_strength
+        extracted_fields["raw_text"] = raw_text
+
+        # Cross-check OCR against real DB records when OCR actually extracted text
+        ocr_checks = {"batch_match": None, "strength_match": None}
+        if ocr_ran and ocr_text.strip():
+            if expected_batch and extracted_batch != "Unknown":
+                ocr_checks["batch_match"] = (
+                    extracted_batch.upper() == str(expected_batch.get("batch_number", "")).upper()
+                )
+            if medicine_profile and extracted_strength != "Unknown":
+                expected_str = str(medicine_profile.get("strength", "")).replace(" ", "").lower()
+                found_str = extracted_strength.replace(" ", "").lower()
+                ocr_checks["strength_match"] = (expected_str == found_str)
+
+            if ocr_checks["batch_match"] is False or ocr_checks["strength_match"] is False:
+                ocr_status = "mismatch"
+            elif ocr_checks["batch_match"] is True or (
+                ocr_checks["strength_match"] is True and extracted_batch != "Unknown"
+            ):
+                ocr_status = "matched"
+            elif extracted_batch == "Unknown" and extracted_strength == "Unknown":
+                ocr_status = "unreadable"
 
         # Adjust color similarity to prevent white-background dominance in wrong images
         adjusted_color_similarity = color_similarity
         if is_wrong_image:
-            adjusted_color_similarity = color_similarity * 0.15 # Severe penalty for color similarity if features don't match
+            adjusted_color_similarity = color_similarity * 0.15  # Severe penalty for color similarity if features don't match
 
         # 5. Authenticity Score calculation and Alteration detection (cross marks/drawings)
         alteration_penalty = 0.0
         if ref_exists:
             try:
-                # Resize img_upload to match img_ref shape for pixel comparison
                 img_up_resized = cv2.resize(img_upload, (img_ref.shape[1], img_ref.shape[0]))
                 diff = cv2.absdiff(img_ref, img_up_resized)
                 gray_diff = cv2.cvtColor(diff, cv2.COLOR_BGR2GRAY)
                 _, thresh = cv2.threshold(gray_diff, 30, 255, cv2.THRESH_BINARY)
                 
-                # Count thresholded differences directly to preserve thin drawings
                 non_zero_pixels = cv2.countNonZero(thresh)
                 total_pixels = img_ref.shape[0] * img_ref.shape[1]
                 alteration_ratio = non_zero_pixels / total_pixels
                 
                 logger.info(f"Alteration ratio calculated: {alteration_ratio:.4%}")
                 
-                # If alteration is above 0.1% (meaning some lines or drawings are present)
                 if alteration_ratio > 0.001:
                     alteration_penalty = min(0.30, alteration_ratio * 12.5)
                     logger.info(f"Applying alteration penalty: {alteration_penalty:.2f} (Ratio: {alteration_ratio:.3%})")
@@ -279,21 +311,18 @@ class OpenCVService:
         tamper_penalty = 0.3 if tamper_detected else 0.0
         authenticity_score = (adjusted_color_similarity * 0.30) + (feature_match_score * 0.50) + ((1.0 - tamper_penalty) * 0.20)
         
-        # If wrong image, cap the final score to prevent false positives
         if is_wrong_image:
-            authenticity_score = min(0.35, authenticity_score)
+            authenticity_score = min(0.25, authenticity_score)
 
-        # Check if OCR has match
-        ocr_valid = (extracted_fields["batch_number"] != "Unknown" and not is_wrong_image)
-        if ocr_valid:
-            authenticity_score = min(1.0, authenticity_score + 0.1)
-        else:
-            # Apply severe penalty if it's a wrong image or lacks valid OCR
-            authenticity_score = max(0.02, authenticity_score - 0.2)
-            if is_wrong_image:
-                authenticity_score = min(0.12, authenticity_score)
+        # Apply honest OCR adjustment (only penalize mismatch/unreadable; never fake bonus when unavailable)
+        if ocr_status == "matched":
+            authenticity_score = min(1.0, authenticity_score + 0.10)
+        elif ocr_status == "mismatch":
+            authenticity_score = max(0.02, authenticity_score - 0.25)
+        elif ocr_status == "unreadable":
+            authenticity_score = max(0.02, authenticity_score - 0.10)
 
-        # Apply alteration/defacement penalty (for drawings/cross marks) AFTER OCR bonus!
+        # Apply alteration/defacement penalty (for drawings/cross marks)
         authenticity_score = max(0.02, authenticity_score - alteration_penalty)
 
         # Scale security index to 0 - 100
@@ -304,6 +333,9 @@ class OpenCVService:
             "feature_match_score": round(feature_match_score * 100.0, 1),
             "tamper_detected": tamper_detected,
             "tamper_details": tamper_details,
+            "reference_mode": reference_mode,
+            "ocr_status": ocr_status,
+            "ocr_checks": ocr_checks,
             "extracted_label_data": extracted_fields,
             "confidence_score": confidence_score,
             "verdict": "Authentic" if confidence_score >= 75.0 else "High Risk / Counterfeit"

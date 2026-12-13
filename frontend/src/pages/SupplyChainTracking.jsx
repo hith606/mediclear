@@ -1,15 +1,27 @@
-import React, { useState, useEffect } from 'react';
-import { api } from '../services/api';
+import React, { useState, useEffect, useRef } from 'react';
+import { api, getCachedData, setCachedData } from '../services/api';
+import GeoMap from '../components/GeoMap';
+import LocationSearchInput from '../components/LocationSearchInput';
+import { getBrowserCoordinatesDetailed, formatGeoError, reverseGeocode } from '../utils/geo';
 import { 
   Truck, ArrowRight, CheckCircle, Navigation, MapPin, 
   Map, Clock, Info, ShieldCheck, ChevronDown, ChevronUp
 } from 'lucide-react';
 
 const SupplyChainTracking = () => {
-  const [user, setUser] = useState(null);
-  const [shipments, setShipments] = useState([]);
-  const [partners, setPartners] = useState([]);
-  const [batches, setBatches] = useState([]);
+  const [user, setUser] = useState(() => {
+    try {
+      const s = localStorage.getItem('user');
+      return s ? JSON.parse(s) : null;
+    } catch {
+      return null;
+    }
+  });
+  const cacheKey = user ? `tracking:${user.username}` : 'tracking:anon';
+  const cached = getCachedData(cacheKey);
+  const [shipments, setShipments] = useState(() => cached?.shipments ?? []);
+  const [partners, setPartners] = useState(() => cached?.partners ?? []);
+  const [batches, setBatches] = useState(() => cached?.batches ?? []);
   
   // Tab control
   const [activeTab, setActiveTab] = useState('active-shipments');
@@ -21,27 +33,203 @@ const SupplyChainTracking = () => {
     receiver_id: '',
     serial_numbers: '',
     location: '',
-    lat: 19.0760,
-    lng: 72.8777
+    lat: '',
+    lng: '',
+    destination_location: '',
+    destination_lat: '',
+    destination_lng: ''
   });
+  const [pickMode, setPickMode] = useState('origin'); // 'origin' | 'destination'
 
   // Transit Update Form State
   const [transitUpdate, setTransitUpdate] = useState({
     location: '',
-    lat: 22.5726,
-    lng: 88.3639
+    lat: '',
+    lng: ''
   });
 
   // Receive Cargo Form State
   const [receiveForm, setReceiveForm] = useState({
     location: '',
-    lat: 28.7041,
-    lng: 77.1025
+    lat: '',
+    lng: ''
   });
 
   const [loading, setLoading] = useState(false);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [liveTracking, setLiveTracking] = useState(false);
+  const [liveCoords, setLiveCoords] = useState(null);
+  const [liveStatus, setLiveStatus] = useState('');
+  const [mapFocusPoint, setMapFocusPoint] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  const watchIdRef = useRef(null);
+  const lastLivePushRef = useRef(0);
+
+  // Stops browser watchPosition live GPS broadcasting and clears the live indicator.
+  const stopLiveTracking = () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setLiveTracking(false);
+    setLiveStatus('');
+  };
+
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    stopLiveTracking();
+  }, [selectedShipment?.shipment_id, activeTab]);
+
+  // Fetches the user's browser GPS once, centers the map, and reverse-geocodes the place name.
+  const fillGpsCoordinates = async (setter, { withAddress = true } = {}) => {
+    setError('');
+    setGpsLoading(true);
+    const { coords, errorMessage } = await getBrowserCoordinatesDetailed();
+    if (coords) {
+      const lat = Number(coords.latitude.toFixed(6));
+      const lng = Number(coords.longitude.toFixed(6));
+      setter((prev) => ({
+        ...prev,
+        lat,
+        lng,
+      }));
+      setMapFocusPoint({ lat, lng, key: Date.now() });
+      const place = withAddress ? await reverseGeocode(lat, lng) : null;
+      if (place) {
+        setter((prev) => ({ ...prev, location: place }));
+      }
+      setSuccess(`GPS locked: ${lat.toFixed(4)}, ${lng.toFixed(4)}`);
+    } else {
+      setError(errorMessage || 'Unable to read browser GPS. Please allow location permission or click on the map.');
+    }
+    setGpsLoading(false);
+  };
+
+  // Applies a chosen dropdown suggestion (From, To, Transit, or Receipt) and pans the map to it.
+  const applyLocationSelection = (target, item) => {
+    const { lat, lng, displayName } = item;
+    setError('');
+    if (target === 'origin') {
+      setShipmentForm((prev) => ({ ...prev, location: displayName, lat, lng }));
+    } else if (target === 'destination') {
+      setShipmentForm((prev) => ({ ...prev, destination_location: displayName, destination_lat: lat, destination_lng: lng }));
+    } else if (target === 'transit') {
+      setTransitUpdate((prev) => ({ ...prev, location: displayName, lat, lng }));
+    } else if (target === 'receive') {
+      setReceiveForm((prev) => ({ ...prev, location: displayName, lat, lng }));
+    }
+    setMapFocusPoint({ lat, lng, key: Date.now() });
+    setSuccess(`Selected "${displayName}" (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+  };
+
+  // Handles clicks on the Dispatch map to populate either From (Origin) or To (Destination) fields.
+  const handleDispatchMapClick = async ({ lat, lng }) => {
+    const roundedLat = Number(lat.toFixed(6));
+    const roundedLng = Number(lng.toFixed(6));
+    const mode = pickMode;
+
+    if (mode === 'origin') {
+      setShipmentForm((prev) => ({
+        ...prev,
+        lat: roundedLat,
+        lng: roundedLng,
+        location: prev.location || 'Resolving address...',
+      }));
+      const place = await reverseGeocode(roundedLat, roundedLng);
+      setShipmentForm((prev) => ({ ...prev, location: place }));
+      setSuccess(`From location picked on map: ${place}`);
+    } else {
+      setShipmentForm((prev) => ({
+        ...prev,
+        destination_lat: roundedLat,
+        destination_lng: roundedLng,
+        destination_location: prev.destination_location || 'Resolving address...',
+      }));
+      const place = await reverseGeocode(roundedLat, roundedLng);
+      setShipmentForm((prev) => ({ ...prev, destination_location: place }));
+      setSuccess(`To destination picked on map: ${place}`);
+    }
+  };
+
+  // Handles clicks on the Route Audit map to draft a Receipt (receiver) or Transit (sender) stop.
+  const handleTrackerMapClick = async ({ lat, lng }) => {
+    if (!selectedShipment || selectedShipment.status !== 'In Transit' || !user) return;
+    const roundedLat = Number(lat.toFixed(6));
+    const roundedLng = Number(lng.toFixed(6));
+    const place = await reverseGeocode(roundedLat, roundedLng);
+
+    if (selectedShipment.receiver_id === user._id) {
+      setReceiveForm({ location: place, lat: roundedLat, lng: roundedLng });
+      setSuccess(`Receipt point picked on map: ${place}`);
+    } else if (selectedShipment.sender_id === user._id) {
+      setTransitUpdate({ location: place, lat: roundedLat, lng: roundedLng });
+      setSuccess(`Transit point picked on map: ${place}`);
+    }
+  };
+
+  // Toggles continuous browser GPS tracking, plotting a live dot and pushing timeline pings every 15s.
+  const toggleLiveTracking = () => {
+    if (liveTracking) {
+      stopLiveTracking();
+      return;
+    }
+    if (!selectedShipment || selectedShipment.status !== 'In Transit') return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setError('Live GPS tracking is not supported in this browser.');
+      return;
+    }
+
+    const shipmentId = selectedShipment.shipment_id;
+    lastLivePushRef.current = 0;
+    setLiveTracking(true);
+    setLiveStatus('Acquiring live GPS signal...');
+    setError('');
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setLiveCoords({ lat, lng });
+        setMapFocusPoint({ lat, lng, key: Date.now() });
+
+        const now = Date.now();
+        if (now - lastLivePushRef.current < 15000) {
+          setLiveStatus(`Live GPS active (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+          return;
+        }
+        lastLivePushRef.current = now;
+
+        try {
+          const place = await reverseGeocode(lat, lng);
+          await api.tracking.updateLocation(shipmentId, {
+            location: `${place} (Live GPS)`,
+            coordinates: { lat, lng },
+          });
+          setLiveStatus(`Synced ${place} at ${new Date().toLocaleTimeString()}`);
+          const freshRes = await api.tracking.getShipments();
+          setShipments(freshRes.data);
+          const freshSelected = freshRes.data.find((s) => s.shipment_id === shipmentId);
+          if (freshSelected) setSelectedShipment(freshSelected);
+        } catch (err) {
+          setLiveStatus(err.response?.data?.detail || 'Live GPS ping queued (retrying next interval)');
+        }
+      },
+      (err) => {
+        setError(`Live GPS error: ${formatGeoError(err)}`);
+        stopLiveTracking();
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+    );
+  };
 
   const loadData = async () => {
     try {
@@ -50,29 +238,32 @@ const SupplyChainTracking = () => {
       const loggedUser = JSON.parse(userString);
       setUser(loggedUser);
 
-      // Fetch Shipments
-      const shipRes = await api.tracking.getShipments();
-      setShipments(shipRes.data);
-
-      // Fetch recipient directory
       let targetRole = '';
       if (loggedUser.role === 'Manufacturer') targetRole = 'Distributor';
       else if (loggedUser.role === 'Distributor') targetRole = 'Pharmacy';
 
+      const [shipRes, batchRes, partnerRes] = await Promise.all([
+        api.tracking.getShipments(),
+        api.medicine.getBatches(),
+        targetRole ? api.auth.getPartners(targetRole) : Promise.resolve({ data: [] }),
+      ]);
+
+      setShipments(shipRes.data);
+      setBatches(batchRes.data);
+      if (batchRes.data.length > 0) {
+        setShipmentForm(prev => ({ ...prev, batch_number: batchRes.data[0].batch_number }));
+      }
       if (targetRole) {
-        const partnerRes = await api.auth.getPartners(targetRole);
         setPartners(partnerRes.data);
         if (partnerRes.data.length > 0) {
           setShipmentForm(prev => ({ ...prev, receiver_id: partnerRes.data[0]._id }));
         }
       }
-
-      // Fetch Batches to select from
-      const batchRes = await api.medicine.getBatches();
-      setBatches(batchRes.data);
-      if (batchRes.data.length > 0) {
-        setShipmentForm(prev => ({ ...prev, batch_number: batchRes.data[0].batch_number }));
-      }
+      setCachedData(cacheKey, {
+        shipments: shipRes.data,
+        batches: batchRes.data,
+        partners: targetRole ? partnerRes.data : [],
+      });
     } catch (err) {
       console.error(err);
     }
@@ -97,19 +288,58 @@ const SupplyChainTracking = () => {
         throw new Error("You must enter at least one serial number.");
       }
 
+      const parsedOriginLat = parseFloat(shipmentForm.lat);
+      const parsedOriginLng = parseFloat(shipmentForm.lng);
+      if (
+        shipmentForm.lat === '' ||
+        shipmentForm.lng === '' ||
+        !Number.isFinite(parsedOriginLat) ||
+        !Number.isFinite(parsedOriginLng)
+      ) {
+        throw new Error('Please pick a From (Origin) location on the map, use GPS, or enter coordinates.');
+      }
+
+      const hasDestCoords =
+        shipmentForm.destination_lat !== '' &&
+        shipmentForm.destination_lng !== '' &&
+        Number.isFinite(parseFloat(shipmentForm.destination_lat)) &&
+        Number.isFinite(parseFloat(shipmentForm.destination_lng));
+
+      const originCoords = {
+        lat: parsedOriginLat,
+        lng: parsedOriginLng
+      };
+
       await api.tracking.createShipment({
         batch_number: shipmentForm.batch_number,
         receiver_id: shipmentForm.receiver_id,
         serial_numbers: serialsList,
         location: shipmentForm.location,
-        coordinates: {
-          lat: parseFloat(shipmentForm.lat),
-          lng: parseFloat(shipmentForm.lng)
-        }
+        coordinates: originCoords,
+        origin_location: shipmentForm.location,
+        origin_coordinates: originCoords,
+        ...(shipmentForm.destination_location ? { destination_location: shipmentForm.destination_location } : {}),
+        ...(hasDestCoords
+          ? {
+              destination_coordinates: {
+                lat: parseFloat(shipmentForm.destination_lat),
+                lng: parseFloat(shipmentForm.destination_lng)
+              }
+            }
+          : {})
       });
 
       setSuccess('Shipment initiated successfully! Serial logs updated to In Transit.');
-      setShipmentForm(prev => ({ ...prev, serial_numbers: '', location: '' }));
+      setShipmentForm(prev => ({
+        ...prev,
+        serial_numbers: '',
+        location: '',
+        lat: '',
+        lng: '',
+        destination_location: '',
+        destination_lat: '',
+        destination_lng: ''
+      }));
       setActiveTab('active-shipments');
       await loadData();
     } catch (err) {
@@ -122,15 +352,17 @@ const SupplyChainTracking = () => {
   const handleTransitUpdate = async (shipmentId) => {
     setError(''); setSuccess(''); setLoading(true);
     try {
+      const lat = parseFloat(transitUpdate.lat);
+      const lng = parseFloat(transitUpdate.lng);
+      if (transitUpdate.lat === '' || transitUpdate.lng === '' || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        throw new Error('Please click the map, use GPS, or enter Latitude/Longitude coordinates.');
+      }
       await api.tracking.updateLocation(shipmentId, {
         location: transitUpdate.location,
-        coordinates: {
-          lat: parseFloat(transitUpdate.lat),
-          lng: parseFloat(transitUpdate.lng)
-        }
+        coordinates: { lat, lng }
       });
       setSuccess('Transit coordinates updated on timeline!');
-      setTransitUpdate({ location: '', lat: 22.5726, lng: 88.3639 });
+      setTransitUpdate({ location: '', lat: '', lng: '' });
       await loadData();
       // Update selected view
       const updatedShip = shipments.find(s => s.shipment_id === shipmentId);
@@ -141,7 +373,7 @@ const SupplyChainTracking = () => {
         setSelectedShipment(freshSelected);
       }
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to post transit update.');
+      setError(err.response?.data?.detail || err.message || 'Failed to post transit update.');
     } finally {
       setLoading(false);
     }
@@ -150,19 +382,21 @@ const SupplyChainTracking = () => {
   const handleReceiveShipment = async (shipmentId) => {
     setError(''); setSuccess(''); setLoading(true);
     try {
+      const lat = parseFloat(receiveForm.lat);
+      const lng = parseFloat(receiveForm.lng);
+      if (receiveForm.lat === '' || receiveForm.lng === '' || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        throw new Error('Please click the map, use GPS, or enter Receipt Latitude/Longitude coordinates.');
+      }
       await api.tracking.receiveShipment(shipmentId, {
         location: receiveForm.location,
-        coordinates: {
-          lat: parseFloat(receiveForm.lat),
-          lng: parseFloat(receiveForm.lng)
-        }
+        coordinates: { lat, lng }
       });
       setSuccess('Cargo custody received and registered successfully!');
-      setReceiveForm({ location: '', lat: 28.7041, lng: 77.1025 });
+      setReceiveForm({ location: '', lat: '', lng: '' });
       await loadData();
       setSelectedShipment(null);
     } catch (err) {
-      setError(err.response?.data?.detail || 'Failed to receive shipment.');
+      setError(err.response?.data?.detail || err.message || 'Failed to receive shipment.');
     } finally {
       setLoading(false);
     }
@@ -271,7 +505,140 @@ const SupplyChainTracking = () => {
                   <div className="grid grid-cols-2 gap-1 text-[11px] text-slate-500">
                     <span>Batch Number:</span><span className="text-right text-slate-800 font-mono font-semibold">{selectedShipment.batch_number}</span>
                     <span>Total Serials:</span><span className="text-right text-slate-800 font-mono font-semibold">{selectedShipment.serial_numbers.length} units</span>
+                    {(selectedShipment.origin_location || selectedShipment.timeline?.[0]?.location) && (
+                      <>
+                        <span>From:</span>
+                        <span className="text-right text-slate-800 font-medium truncate" title={selectedShipment.origin_location || selectedShipment.timeline?.[0]?.location}>
+                          {selectedShipment.origin_location || selectedShipment.timeline?.[0]?.location}
+                        </span>
+                      </>
+                    )}
+                    {selectedShipment.destination_location && (
+                      <>
+                        <span>To:</span>
+                        <span className="text-right text-emerald-700 font-medium truncate" title={selectedShipment.destination_location}>
+                          {selectedShipment.destination_location}
+                        </span>
+                      </>
+                    )}
                   </div>
+                </div>
+
+                {/* Live GPS Route Map */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Live Medicine Route Map</div>
+                    {selectedShipment.status === 'In Transit' && selectedShipment.sender_id === user?._id && (
+                      <button
+                        type="button"
+                        onClick={toggleLiveTracking}
+                        className={`text-[10px] font-semibold px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${
+                          liveTracking
+                            ? 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {liveTracking ? 'Stop Live GPS' : 'Start Live GPS'}
+                      </button>
+                    )}
+                  </div>
+                  {liveTracking && liveStatus && (
+                    <div className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 font-medium">
+                      {liveStatus}
+                    </div>
+                  )}
+                  <GeoMap
+                    height="240px"
+                    emptyText="No GPS coordinates logged for this shipment."
+                    focusPoint={mapFocusPoint}
+                    onMapClick={selectedShipment.status === 'In Transit' ? handleTrackerMapClick : null}
+                    markers={[
+                      ...selectedShipment.timeline
+                        .filter((ev) => ev.coordinates)
+                        .map((ev) => ({
+                          lat: ev.coordinates.lat,
+                          lng: ev.coordinates.lng,
+                          title: `${ev.action} — ${ev.location}`,
+                          subtitle: `${ev.actor_name} (${ev.role})`,
+                          meta: new Date(ev.timestamp).toLocaleString(),
+                          color:
+                            ev.action === 'Received'
+                              ? '#10b981'
+                              : ev.action === 'Shipped'
+                              ? '#2563eb'
+                              : '#f59e0b',
+                        })),
+                      ...(selectedShipment.destination_coordinates && selectedShipment.status !== 'Delivered'
+                        ? [{
+                            lat: selectedShipment.destination_coordinates.lat,
+                            lng: selectedShipment.destination_coordinates.lng,
+                            title: `Planned Destination — ${selectedShipment.destination_location || 'Recipient'}`,
+                            subtitle: 'Expected Delivery Node',
+                            color: '#10b981',
+                          }]
+                        : []),
+                      ...(selectedShipment.status === 'In Transit' &&
+                      selectedShipment.sender_id === user?._id &&
+                      transitUpdate.lat !== '' &&
+                      transitUpdate.lng !== '' &&
+                      Number.isFinite(parseFloat(transitUpdate.lat)) &&
+                      Number.isFinite(parseFloat(transitUpdate.lng))
+                        ? [{
+                            lat: parseFloat(transitUpdate.lat),
+                            lng: parseFloat(transitUpdate.lng),
+                            title: `Transit Draft — ${transitUpdate.location || 'Selected Point'}`,
+                            subtitle: 'Click Publish Transit Update to save',
+                            color: '#9333ea',
+                          }]
+                        : []),
+                      ...(selectedShipment.status === 'In Transit' &&
+                      selectedShipment.receiver_id === user?._id &&
+                      receiveForm.lat !== '' &&
+                      receiveForm.lng !== '' &&
+                      Number.isFinite(parseFloat(receiveForm.lat)) &&
+                      Number.isFinite(parseFloat(receiveForm.lng))
+                        ? [{
+                            lat: parseFloat(receiveForm.lat),
+                            lng: parseFloat(receiveForm.lng),
+                            title: `Receipt Draft — ${receiveForm.location || 'Selected Point'}`,
+                            subtitle: 'Click Accept Custody to save',
+                            color: '#0d9488',
+                          }]
+                        : []),
+                      ...(liveTracking && liveCoords
+                        ? [{
+                            lat: liveCoords.lat,
+                            lng: liveCoords.lng,
+                            title: 'Live Device GPS',
+                            subtitle: 'Real-time carrier position',
+                            color: '#dc2626',
+                          }]
+                        : []),
+                    ]}
+                    routePoints={selectedShipment.timeline
+                      .filter((ev) => ev.coordinates)
+                      .map((ev) => [ev.coordinates.lat, ev.coordinates.lng])}
+                    plannedRoute={
+                      (selectedShipment.origin_coordinates || selectedShipment.timeline?.[0]?.coordinates) &&
+                      selectedShipment.destination_coordinates
+                        ? [
+                            [
+                              (selectedShipment.origin_coordinates || selectedShipment.timeline[0].coordinates).lat,
+                              (selectedShipment.origin_coordinates || selectedShipment.timeline[0].coordinates).lng,
+                            ],
+                            [
+                              selectedShipment.destination_coordinates.lat,
+                              selectedShipment.destination_coordinates.lng,
+                            ],
+                          ]
+                        : []
+                    }
+                  />
+                  {selectedShipment.status === 'In Transit' && (
+                    <p className="text-[10px] text-slate-400">
+                      Tip: Click anywhere on the map to auto-fill your {selectedShipment.receiver_id === user?._id ? 'Receipt' : 'Transit'} coordinates &amp; address.
+                    </p>
+                  )}
                 </div>
 
                 {/* Timeline display */}
@@ -309,36 +676,49 @@ const SupplyChainTracking = () => {
                 {/* Receiver Actions */}
                 {selectedShipment.status === 'In Transit' && selectedShipment.receiver_id === user._id && (
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-4">
-                    <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <CheckCircle size={14} className="text-emerald-600" />
-                      <span>Execute Custody Acceptance:</span>
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <CheckCircle size={14} className="text-emerald-600" />
+                        <span>Execute Custody Acceptance:</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => fillGpsCoordinates(setReceiveForm)}
+                        disabled={gpsLoading}
+                        className="text-[10px] font-semibold px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-md hover:bg-blue-100 cursor-pointer"
+                      >
+                        {gpsLoading ? 'Locating...' : 'Use My GPS'}
+                      </button>
                     </div>
                     <div className="space-y-3">
                       <div>
                         <label className="block text-[10px] text-slate-500 font-semibold mb-1 uppercase">Receipt Location Name</label>
-                        <input
-                          type="text" placeholder="e.g. Pharmacy Store Shelf, Delhi"
+                        <LocationSearchInput
                           value={receiveForm.location}
-                          onChange={e => setReceiveForm({...receiveForm, location: e.target.value})}
-                          className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                          placeholder="Type city/pharmacy or click map"
+                          onChange={(val) => setReceiveForm({ ...receiveForm, location: val })}
+                          onSelect={(item) => applyLocationSelection('receive', item)}
+                          onError={setError}
+                          inputClassName="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                          buttonClassName="px-2.5 py-1.5 text-[10px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="block text-[10px] text-slate-500 font-semibold mb-1 uppercase">Latitude</label>
                           <input
-                            type="number" step="any"
+                            type="number" step="any" placeholder="Click map or GPS"
                             value={receiveForm.lat}
-                            onChange={e => setReceiveForm({...receiveForm, lat: parseFloat(e.target.value) || 0.0})}
+                            onChange={e => setReceiveForm({...receiveForm, lat: e.target.value})}
                             className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
                           />
                         </div>
                         <div>
                           <label className="block text-[10px] text-slate-500 font-semibold mb-1 uppercase">Longitude</label>
                           <input
-                            type="number" step="any"
+                            type="number" step="any" placeholder="Click map or GPS"
                             value={receiveForm.lng}
-                            onChange={e => setReceiveForm({...receiveForm, lng: parseFloat(e.target.value) || 0.0})}
+                            onChange={e => setReceiveForm({...receiveForm, lng: e.target.value})}
                             className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
                           />
                         </div>
@@ -357,36 +737,49 @@ const SupplyChainTracking = () => {
                 {/* Transit Updates (Sender Actions) */}
                 {selectedShipment.status === 'In Transit' && selectedShipment.sender_id === user._id && (
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-4">
-                    <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <Navigation size={14} className="text-amber-600" />
-                      <span>Post Location Transit Log:</span>
+                    <div className="flex items-center justify-between">
+                      <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Navigation size={14} className="text-amber-600" />
+                        <span>Post Location Transit Log:</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => fillGpsCoordinates(setTransitUpdate)}
+                        disabled={gpsLoading}
+                        className="text-[10px] font-semibold px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-md hover:bg-blue-100 cursor-pointer"
+                      >
+                        {gpsLoading ? 'Locating...' : 'Use My GPS'}
+                      </button>
                     </div>
                     <div className="space-y-3">
                       <div>
                         <label className="block text-[10px] text-slate-500 font-semibold mb-1 uppercase">Current Transit Point</label>
-                        <input
-                          type="text" placeholder="e.g. Nagpur Highway toll station"
+                        <LocationSearchInput
                           value={transitUpdate.location}
-                          onChange={e => setTransitUpdate({...transitUpdate, location: e.target.value})}
-                          className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                          placeholder="Type city/toll or click map"
+                          onChange={(val) => setTransitUpdate({ ...transitUpdate, location: val })}
+                          onSelect={(item) => applyLocationSelection('transit', item)}
+                          onError={setError}
+                          inputClassName="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                          buttonClassName="px-2.5 py-1.5 text-[10px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg cursor-pointer"
                         />
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
                           <label className="block text-[10px] text-slate-500 font-semibold mb-1 uppercase">Latitude</label>
                           <input
-                            type="number" step="any"
+                            type="number" step="any" placeholder="Click map or GPS"
                             value={transitUpdate.lat}
-                            onChange={e => setTransitUpdate({...transitUpdate, lat: parseFloat(e.target.value) || 0.0})}
+                            onChange={e => setTransitUpdate({...transitUpdate, lat: e.target.value})}
                             className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
                           />
                         </div>
                         <div>
                           <label className="block text-[10px] text-slate-500 font-semibold mb-1 uppercase">Longitude</label>
                           <input
-                            type="number" step="any"
+                            type="number" step="any" placeholder="Click map or GPS"
                             value={transitUpdate.lng}
-                            onChange={e => setTransitUpdate({...transitUpdate, lng: parseFloat(e.target.value) || 0.0})}
+                            onChange={e => setTransitUpdate({...transitUpdate, lng: e.target.value})}
                             className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
                           />
                         </div>
@@ -448,34 +841,174 @@ const SupplyChainTracking = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Dispatch Location Name</label>
-                <input
-                  type="text" required placeholder="e.g. PharmaCorp Manufacturing Shed-1, Mumbai"
-                  value={shipmentForm.location}
-                  onChange={e => setShipmentForm({...shipmentForm, location: e.target.value})}
-                  className="w-full px-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20"
+              {/* Interactive From & To Map Picker */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-slate-800 block">Pick From &amp; To Locations Directly on Map</span>
+                    <span className="text-[10px] text-slate-500">Choose pin mode below, then click anywhere on the map to fill coordinates &amp; address.</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPickMode('origin')}
+                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                        pickMode === 'origin'
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Pick From (Origin)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickMode('destination')}
+                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                        pickMode === 'destination'
+                          ? 'bg-emerald-600 text-white border-emerald-600'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      Pick To (Destination)
+                    </button>
+                  </div>
+                </div>
+
+                <GeoMap
+                  height="250px"
+                  focusPoint={mapFocusPoint}
+                  onMapClick={handleDispatchMapClick}
+                  markers={[
+                    ...(shipmentForm.lat !== '' &&
+                    shipmentForm.lng !== '' &&
+                    Number.isFinite(parseFloat(shipmentForm.lat)) &&
+                    Number.isFinite(parseFloat(shipmentForm.lng))
+                      ? [{
+                          lat: parseFloat(shipmentForm.lat),
+                          lng: parseFloat(shipmentForm.lng),
+                          title: `From: ${shipmentForm.location || 'Origin'}`,
+                          subtitle: 'Dispatch Origin',
+                          color: '#2563eb',
+                        }]
+                      : []),
+                    ...(shipmentForm.destination_lat !== '' &&
+                    shipmentForm.destination_lng !== '' &&
+                    Number.isFinite(parseFloat(shipmentForm.destination_lat)) &&
+                    Number.isFinite(parseFloat(shipmentForm.destination_lng))
+                      ? [{
+                          lat: parseFloat(shipmentForm.destination_lat),
+                          lng: parseFloat(shipmentForm.destination_lng),
+                          title: `To: ${shipmentForm.destination_location || 'Destination'}`,
+                          subtitle: 'Planned Destination',
+                          color: '#10b981',
+                        }]
+                      : []),
+                  ]}
+                  plannedRoute={
+                    shipmentForm.lat !== '' &&
+                    shipmentForm.lng !== '' &&
+                    shipmentForm.destination_lat !== '' &&
+                    shipmentForm.destination_lng !== '' &&
+                    Number.isFinite(parseFloat(shipmentForm.lat)) &&
+                    Number.isFinite(parseFloat(shipmentForm.lng)) &&
+                    Number.isFinite(parseFloat(shipmentForm.destination_lat)) &&
+                    Number.isFinite(parseFloat(shipmentForm.destination_lng))
+                      ? [
+                          [parseFloat(shipmentForm.lat), parseFloat(shipmentForm.lng)],
+                          [parseFloat(shipmentForm.destination_lat), parseFloat(shipmentForm.destination_lng)],
+                        ]
+                      : []
+                  }
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Latitude Coordinate</label>
-                  <input
-                    type="number" step="any" required
-                    value={shipmentForm.lat}
-                    onChange={e => setShipmentForm({...shipmentForm, lat: parseFloat(e.target.value) || 0.0})}
-                    className="w-full px-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20"
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded-xl border border-blue-100 bg-blue-50/40 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">From (Origin Dispatch)</span>
+                    <button
+                      type="button"
+                      onClick={() => fillGpsCoordinates(setShipmentForm)}
+                      disabled={gpsLoading}
+                      className="text-[10px] font-semibold px-2 py-1 bg-white text-blue-700 border border-blue-200 rounded-md hover:bg-blue-100 cursor-pointer"
+                    >
+                      {gpsLoading ? 'Detecting...' : 'Use My GPS'}
+                    </button>
+                  </div>
+                  <LocationSearchInput
+                    value={shipmentForm.location}
+                    required
+                    placeholder="Type city/pharmacy or pick on map"
+                    onChange={(val) => setShipmentForm({ ...shipmentForm, location: val })}
+                    onSelect={(item) => applyLocationSelection('origin', item)}
+                    onError={setError}
+                    inputClassName="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                    buttonClassName="px-2.5 py-2 text-[10px] font-semibold bg-white hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg cursor-pointer"
                   />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 mb-1 uppercase">From Lat</label>
+                      <input
+                        type="number" step="any" required placeholder="Click map or GPS"
+                        value={shipmentForm.lat}
+                        onChange={e => setShipmentForm({...shipmentForm, lat: e.target.value})}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 mb-1 uppercase">From Lng</label>
+                      <input
+                        type="number" step="any" required placeholder="Click map or GPS"
+                        value={shipmentForm.lng}
+                        onChange={e => setShipmentForm({...shipmentForm, lng: e.target.value})}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">Longitude Coordinate</label>
-                  <input
-                    type="number" step="any" required
-                    value={shipmentForm.lng}
-                    onChange={e => setShipmentForm({...shipmentForm, lng: parseFloat(e.target.value) || 0.0})}
-                    className="w-full px-4 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20"
+
+                <div className="p-3.5 rounded-xl border border-emerald-100 bg-emerald-50/40 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">To (Destination Node)</span>
+                    {shipmentForm.destination_lat !== '' && (
+                      <button
+                        type="button"
+                        onClick={() => setShipmentForm(prev => ({ ...prev, destination_location: '', destination_lat: '', destination_lng: '' }))}
+                        className="text-[10px] font-semibold px-2 py-0.5 bg-white text-slate-500 border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <LocationSearchInput
+                    value={shipmentForm.destination_location}
+                    placeholder="Type city/pharmacy or pick on map"
+                    onChange={(val) => setShipmentForm({ ...shipmentForm, destination_location: val })}
+                    onSelect={(item) => applyLocationSelection('destination', item)}
+                    onError={setError}
+                    inputClassName="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
+                    buttonClassName="px-2.5 py-2 text-[10px] font-semibold bg-white hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg cursor-pointer"
                   />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 mb-1 uppercase">To Lat</label>
+                      <input
+                        type="number" step="any" placeholder="e.g. 28.7041"
+                        value={shipmentForm.destination_lat}
+                        onChange={e => setShipmentForm({...shipmentForm, destination_lat: e.target.value})}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[9px] font-bold text-slate-500 mb-1 uppercase">To Lng</label>
+                      <input
+                        type="number" step="any" placeholder="e.g. 77.1025"
+                        value={shipmentForm.destination_lng}
+                        onChange={e => setShipmentForm({...shipmentForm, destination_lng: e.target.value})}
+                        className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 

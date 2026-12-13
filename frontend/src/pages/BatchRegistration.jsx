@@ -1,17 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../services/api';
+import { api, getCachedData, setCachedData } from '../services/api';
 import { QrCode, FileText, Upload, Plus, Download, ChevronRight, Layers, Table } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 const BatchRegistration = () => {
-  const [catalog, setCatalog] = useState([]);
-  const [batches, setBatches] = useState([]);
+  const cached = getCachedData('medicine:batches_and_catalog');
+  const [catalog, setCatalog] = useState(() => cached?.catalog ?? []);
+  const [batches, setBatches] = useState(() => cached?.batches ?? []);
   const [activeTab, setActiveTab] = useState('register-batch');
   
   // Single Drug Form
   const [drugForm, setDrugForm] = useState({
     name: '', generic_name: '', sku: '', formulation: 'Tablet', strength: '', active_ingredients: '', description: ''
   });
+  const [referenceFile, setReferenceFile] = useState(null);
+  const [existingRefSku, setExistingRefSku] = useState('');
+  const [existingRefFile, setExistingRefFile] = useState(null);
   // Single Batch Form
   const [batchForm, setBatchForm] = useState({
     batch_number: '', medicine_sku: '', quantity: 10, manufacture_date: '', expiry_date: ''
@@ -25,14 +29,21 @@ const BatchRegistration = () => {
 
   const fetchCatalogAndBatches = async () => {
     try {
-      const catRes = await api.medicine.getCatalog();
+      const [catRes, batRes] = await Promise.all([
+        api.medicine.getCatalog(),
+        api.medicine.getBatches(),
+      ]);
       setCatalog(catRes.data);
-      const batRes = await api.medicine.getBatches();
       setBatches(batRes.data);
+      setCachedData('medicine:batches_and_catalog', {
+        catalog: catRes.data,
+        batches: batRes.data,
+      });
       
       // Auto-set first SKU if available
       if (catRes.data.length > 0) {
         setBatchForm(prev => ({ ...prev, medicine_sku: catRes.data[0].sku }));
+        setExistingRefSku(prev => prev || catRes.data[0].sku);
       }
     } catch (err) {
       console.error(err);
@@ -49,11 +60,42 @@ const BatchRegistration = () => {
     try {
       const ingredients = drugForm.active_ingredients.split(',').map(i => i.trim());
       await api.medicine.createCatalog({ ...drugForm, active_ingredients: ingredients });
-      setSuccess('Drug registered successfully in national catalog!');
+      if (referenceFile) {
+        const refData = new FormData();
+        refData.append('file', referenceFile);
+        await api.medicine.uploadReferenceImage(drugForm.sku, refData);
+      }
+      setSuccess(
+        referenceFile
+          ? 'Drug and genuine packaging reference photo registered successfully!'
+          : 'Drug registered successfully in national catalog!'
+      );
       setDrugForm({ name: '', generic_name: '', sku: '', formulation: 'Tablet', strength: '', active_ingredients: '', description: '' });
+      setReferenceFile(null);
       await fetchCatalogAndBatches();
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to register drug.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleExistingReferenceUpload = async (e) => {
+    e.preventDefault();
+    if (!existingRefSku || !existingRefFile) {
+      setError('Select a Drug SKU and reference packaging photo.');
+      return;
+    }
+    setError(''); setSuccess(''); setLoading(true);
+    try {
+      const refData = new FormData();
+      refData.append('file', existingRefFile);
+      await api.medicine.uploadReferenceImage(existingRefSku, refData);
+      setSuccess(`Updated genuine reference packaging photo for ${existingRefSku}.`);
+      setExistingRefFile(null);
+      await fetchCatalogAndBatches();
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Failed to upload reference image.');
     } finally {
       setLoading(false);
     }
@@ -345,6 +387,18 @@ const BatchRegistration = () => {
               />
             </div>
 
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 mb-1.5 uppercase tracking-wider">
+                Genuine Box Reference Photo (Optional — Used by OpenCV)
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={e => setReferenceFile(e.target.files[0] || null)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-700 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+              />
+            </div>
+
             <button
               type="submit" disabled={loading}
               className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 font-semibold text-white text-sm rounded-xl transition-all shadow-sm cursor-pointer disabled:opacity-50"
@@ -352,6 +406,40 @@ const BatchRegistration = () => {
               {loading ? 'Registering Salt...' : 'Save Drug Profile to Network'}
             </button>
           </form>
+
+          {catalog.length > 0 && (
+            <form onSubmit={handleExistingReferenceUpload} className="pt-6 border-t border-slate-100 space-y-3">
+              <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                Upload / Update Reference Photo for Existing SKU
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <select
+                  value={existingRefSku}
+                  onChange={e => setExistingRefSku(e.target.value)}
+                  className="px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:border-blue-500 cursor-pointer"
+                >
+                  {catalog.map(c => (
+                    <option key={c.sku} value={c.sku}>
+                      {c.name} ({c.sku}) {c.package_image_url ? '✓ Photo Set' : '• Blueprint Only'}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={e => setExistingRefFile(e.target.files[0] || null)}
+                  className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-700 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-[11px] file:font-semibold file:bg-blue-50 file:text-blue-700 cursor-pointer"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading || !existingRefFile}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Save Reference Photo
+              </button>
+            </form>
+          )}
         </div>
       )}
 

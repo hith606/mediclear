@@ -1,9 +1,29 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+const isLocalHost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+const ENV_API_URL = import.meta.env.VITE_API_BASE_URL;
+const API_BASE_URL =
+  isLocalHost && (!ENV_API_URL || ENV_API_URL.includes('onrender.com'))
+    ? 'http://localhost:8000/api/v1'
+    : ENV_API_URL || 'http://localhost:8000/api/v1';
+
+// Lightweight in-memory GET cache for instant page switching (cleared on mutations/logout)
+const pageDataCache = new Map();
+
+export const getCachedData = (key) => pageDataCache.get(key) ?? null;
+export const setCachedData = (key, value) => {
+  pageDataCache.set(key, value);
+};
+export const clearApiCache = () => {
+  pageDataCache.clear();
+};
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
+  timeout: 15000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -21,12 +41,19 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response interceptor to handle unauthorized errors
+// Response interceptor to invalidate cache on mutations and handle unauthorized errors
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const method = (response.config?.method || '').toLowerCase();
+    if (['post', 'put', 'patch', 'delete'].includes(method)) {
+      pageDataCache.clear();
+    }
+    return response;
+  },
   (error) => {
     if (error.response && error.response.status === 401) {
       // Clear credentials on unauthorized access
+      pageDataCache.clear();
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/verify')) {
@@ -55,6 +82,13 @@ export const api = {
   medicine: {
     createCatalog: (data) => apiClient.post('/medicine/catalog', data),
     getCatalog: () => apiClient.get('/medicine/catalog'),
+    uploadReferenceImage: (sku, formData) => {
+      return apiClient.post(`/medicine/catalog/${encodeURIComponent(sku)}/reference-image`, formData, {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+    },
     createBatch: (data) => apiClient.post('/medicine/batches', data),
     bulkUploadBatches: (formData) => {
       return apiClient.post('/medicine/batches/bulk-csv', formData, {
@@ -96,7 +130,7 @@ export const api = {
 
   // Public Consumer verification
   consumer: {
-    verify: (serial) => apiClient.get(`/consumer/verify/${serial}`),
+    verify: (serial, params = {}) => apiClient.get(`/consumer/verify/${encodeURIComponent(serial)}`, { params }),
     reportCounterfeit: (data) => apiClient.post('/consumer/report', data),
     submitFeedback: (data) => apiClient.post('/consumer/feedback', data),
   },

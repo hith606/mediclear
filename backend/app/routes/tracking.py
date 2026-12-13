@@ -87,6 +87,11 @@ async def create_shipment(
         "receiver_id": ship.receiver_id,
         "status": ShipmentStatus.IN_TRANSIT,
         "serial_numbers": ship.serial_numbers,
+        "origin_location": ship.location,
+        "origin_coordinates": ship.coordinates.model_dump() if ship.coordinates else None,
+        # Optional planned destination saved alongside origin so maps can draw the expected corridor.
+        "destination_location": ship.destination_location,
+        "destination_coordinates": ship.destination_coordinates.model_dump() if ship.destination_coordinates else None,
         "timeline": [timeline_event.model_dump()],
         "created_at": datetime.now(timezone.utc),
         "updated_at": datetime.now(timezone.utc)
@@ -260,7 +265,14 @@ async def get_serial_timeline(serial_number: str):
     cursor = db.shipments.find({"serial_numbers": serial_number}).sort("created_at", 1)
     
     full_timeline = []
+    # Keep the latest planned destination metadata to display on the consumer verification map.
+    latest_destination = None
+    latest_destination_coords = None
     async for shipment in cursor:
+        if shipment.get("destination_location"):
+            latest_destination = shipment["destination_location"]
+        if shipment.get("destination_coordinates"):
+            latest_destination_coords = shipment["destination_coordinates"]
         for event in shipment["timeline"]:
             event["shipment_id"] = shipment["shipment_id"]
             full_timeline.append(event)
@@ -284,6 +296,8 @@ async def get_serial_timeline(serial_number: str):
         "status": scan_ledger["status"],
         "scan_count": scan_ledger.get("scan_count", 0),
         "is_anomaly": scan_ledger.get("is_anomaly", False),
+        "destination_location": latest_destination,
+        "destination_coordinates": latest_destination_coords,
         "medicine": {
             "name": medicine["name"] if medicine else "Unknown",
             "formulation": medicine["formulation"] if medicine else "Unknown",

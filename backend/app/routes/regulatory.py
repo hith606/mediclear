@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -17,17 +18,18 @@ async def get_dashboard_stats(
     user: dict = Depends(require_role([UserRole.REGULATOR]))
 ):
     db = get_database()
-    
-    total_users = await db.users.count_documents({})
-    total_batches = await db.batches.count_documents({})
-    active_recalls = await db.batches.count_documents({"status": "Recalled"})
-    total_reports = await db.counterfeit_reports.count_documents({})
-    
-    # Calculate anomaly rate
-    total_scans = await db.scans.count_documents({})
-    anomalous_scans = await db.scans.count_documents({"is_anomaly": True})
+
+    total_users, total_batches, active_recalls, total_reports, total_scans, anomalous_scans = await asyncio.gather(
+        db.users.count_documents({}),
+        db.batches.count_documents({}),
+        db.batches.count_documents({"status": "Recalled"}),
+        db.counterfeit_reports.count_documents({}),
+        db.scans.count_documents({}),
+        db.scans.count_documents({"is_anomaly": True}),
+    )
+
     anomaly_rate = (anomalous_scans / total_scans * 100.0) if total_scans > 0 else 0.0
-    
+
     return {
         "total_users": total_users,
         "total_batches": total_batches,
@@ -158,15 +160,19 @@ async def export_regulatory_pdf(
 ):
     db = get_database()
     
-    # 1. Fetch Stats
-    total_users = await db.users.count_documents({})
-    total_batches = await db.batches.count_documents({})
-    active_recalls = await db.batches.count_documents({"status": "Recalled"})
-    total_reports = await db.counterfeit_reports.count_documents({})
-    total_scans = await db.scans.count_documents({})
-    anomalous_scans = await db.scans.count_documents({"is_anomaly": True})
+    # Fetch stats, recent reports, and active recalls concurrently
+    total_users, total_batches, active_recalls, total_reports, total_scans, anomalous_scans, reports, recalls = await asyncio.gather(
+        db.users.count_documents({}),
+        db.batches.count_documents({}),
+        db.batches.count_documents({"status": "Recalled"}),
+        db.counterfeit_reports.count_documents({}),
+        db.scans.count_documents({}),
+        db.scans.count_documents({"is_anomaly": True}),
+        db.counterfeit_reports.find().sort("created_at", -1).limit(10).to_list(length=10),
+        db.batches.find({"status": "Recalled"}).sort("created_at", -1).limit(10).to_list(length=10),
+    )
     anomaly_rate = (anomalous_scans / total_scans * 100.0) if total_scans > 0 else 0.0
-    
+
     stats = {
         "total_users": total_users,
         "total_batches": total_batches,
@@ -174,22 +180,14 @@ async def export_regulatory_pdf(
         "total_reports": total_reports,
         "anomaly_rate": anomaly_rate
     }
-    
-    # 2. Fetch recent reports
-    reports_cursor = db.counterfeit_reports.find().sort("created_at", -1).limit(10)
-    reports = []
-    async for r in reports_cursor:
+
+    for r in reports:
         r["created_at"] = r["created_at"].isoformat()
-        reports.append(r)
-        
-    # 3. Fetch recalls
-    recalls_cursor = db.batches.find({"status": "Recalled"}).sort("created_at", -1).limit(10)
-    recalls = []
-    async for rc in recalls_cursor:
+
+    for rc in recalls:
         rc["created_at"] = rc["created_at"].isoformat()
         rc["manufacture_date"] = rc["manufacture_date"].isoformat()
         rc["expiry_date"] = rc["expiry_date"].isoformat()
-        recalls.append(rc)
         
     # Generate PDF
     pdf_bytes = PDFService.generate_regulatory_report(stats, reports, recalls)
@@ -232,60 +230,80 @@ async def get_counterfeit_map(
         })
     return map_points
 
-# 6. Counterfeit Monthly Statistics
+# 6. Counterfeit Monthly Statistics (Live MongoDB Aggregation)
 @router.get("/monthly-statistics")
 async def get_monthly_statistics(
     user: dict = Depends(require_role([UserRole.REGULATOR]))
 ):
     db = get_database()
-    
-    # We will generate monthly charts mock data combined with database aggregates
-    # Let's count scans by anomaly state
-    total_scans = await db.scans.count_documents({})
-    anomalous_scans = await db.scans.count_documents({"is_anomaly": True})
-    authentic_scans = total_scans - anomalous_scans
-    
-    # Generate beautiful breakdown for Recharts
+
+    # Build ordered list of the last 6 calendar months ending with current month
+    now_utc = datetime.now(timezone.utc)
+    month_buckets = {}
+    ordered_keys = []
+    year = now_utc.year
+    month = now_utc.month
+    for offset in range(5, -1, -1):
+        m = month - offset
+        y = year
+        while m <= 0:
+            m += 12
+            y -= 1
+        key = f"{y:04d}-{m:02d}"
+        label = datetime(y, m, 1).strftime("%b %y")
+        ordered_keys.append(key)
+        month_buckets[key] = {"month": label, "authentic": 0, "suspicious": 0}
+
+    # Count real authentic vs anomalous scans from db.scans
+    authentic_scans = 0
+    anomalous_scans = 0
+    scans_cursor = db.scans.find({}, {"scan_count": 1, "is_anomaly": 1, "timestamps": 1})
+    async for s in scans_cursor:
+        is_anom = bool(s.get("is_anomaly", False))
+        timestamps = s.get("timestamps") or []
+        count_val = len(timestamps) if timestamps else int(s.get("scan_count", 0) or 0)
+        if is_anom:
+            anomalous_scans += max(1, count_val)
+        else:
+            authentic_scans += count_val
+
+        for ts in timestamps:
+            if isinstance(ts, datetime):
+                key = ts.strftime("%Y-%m")
+                if key in month_buckets:
+                    if is_anom:
+                        month_buckets[key]["suspicious"] += 1
+                    else:
+                        month_buckets[key]["authentic"] += 1
+
+    # Add real counterfeit/forged/anomaly incident reports to suspicious counts
+    reports_cursor = db.counterfeit_reports.find({}, {"created_at": 1, "medicine_name": 1})
+    report_counts_by_drug = {}
+    async for rep in reports_cursor:
+        anomalous_scans += 1
+        created = rep.get("created_at")
+        if isinstance(created, datetime):
+            key = created.strftime("%Y-%m")
+            if key in month_buckets:
+                month_buckets[key]["suspicious"] += 1
+        drug_name = rep.get("medicine_name")
+        if drug_name:
+            report_counts_by_drug[drug_name] = report_counts_by_drug.get(drug_name, 0) + 1
+
     scan_statistics = [
         {"name": "Authentic Scans", "value": authentic_scans},
-        {"name": "Anomalous Scans", "value": anomalous_scans}
+        {"name": "Anomalous Scans", "value": anomalous_scans},
     ]
-    
-    # Mock data for monthly scan line counts (representing typical activity)
-    monthly_trend = [
-        {"month": "Jan", "authentic": 450, "suspicious": 12},
-        {"month": "Feb", "authentic": 520, "suspicious": 18},
-        {"month": "Mar", "authentic": 610, "suspicious": 8},
-        {"month": "Apr", "authentic": 580, "suspicious": 24},
-        {"month": "May", "authentic": 670, "suspicious": 15},
-        {"month": "Jun", "authentic": 720, "suspicious": 35}
+
+    monthly_trend = [month_buckets[k] for k in ordered_keys]
+
+    top_reported_drugs = [
+        {"drug_name": name, "incidents": count}
+        for name, count in sorted(report_counts_by_drug.items(), key=lambda item: item[1], reverse=True)[:5]
     ]
-    
-    # Fetch top reported medicines
-    pipeline = [
-        {"$group": {"_id": "$medicine_name", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-        {"$limit": 5}
-    ]
-    cursor = db.counterfeit_reports.aggregate(pipeline)
-    top_reported_drugs = []
-    async for item in cursor:
-        if item["_id"]:
-            top_reported_drugs.append({
-                "drug_name": item["_id"],
-                "incidents": item["count"]
-            })
-            
-    # Default list if empty
-    if not top_reported_drugs:
-        top_reported_drugs = [
-            {"drug_name": "Aspirin 500mg", "incidents": 5},
-            {"drug_name": "Lipitor 10mg", "incidents": 3},
-            {"drug_name": "Amoxicillin 250mg", "incidents": 2}
-        ]
-        
+
     return {
         "scan_ratio": scan_statistics,
         "monthly_trend": monthly_trend,
-        "top_reported_drugs": top_reported_drugs
+        "top_reported_drugs": top_reported_drugs,
     }

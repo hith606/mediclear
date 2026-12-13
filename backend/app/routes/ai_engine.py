@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-import math
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -7,7 +6,7 @@ from pydantic import BaseModel
 from app.core.database import get_database
 from app.routes.auth import get_approved_user, require_role, log_activity
 from app.models.user import UserRole
-from app.services.ai_service import AIService
+from app.services.ai_service import AIService, calculate_haversine_distance
 from app.services.notification_service import NotificationService
 
 router = APIRouter()
@@ -23,19 +22,6 @@ class PredictRiskRequest(BaseModel):
     price_discrepancy_percent: float
     transit_temp_anomaly: bool
     failed_scans: int
-
-def calculate_haversine_distance(lat1, lon1, lat2, lon2):
-    # Radius of the Earth in km
-    R = 6371.0
-    
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    
-    a = math.sin(dlat / 2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2)**2
-    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    
-    distance = R * c
-    return distance
 
 @router.post("/scan-verify")
 async def verify_serial_ai(req: ScanVerificationRequest):

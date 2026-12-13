@@ -1,10 +1,24 @@
 import os
+import math
 import pickle
 import numpy as np
 import logging
 from datetime import datetime
 
 logger = logging.getLogger("mediclear.ai")
+
+
+def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Calculate great-circle distance in kilometers between two GPS coordinates."""
+    earth_radius_km = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2
+    )
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return earth_radius_km * c
 
 # Path to saved models
 MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models_saved")
@@ -111,6 +125,7 @@ class AIService:
             "mode": "rule_engine_fallback"
         }
 
+        # Review random forest
     @classmethod
     def calculate_risk_score(cls, supplier_rating: float, price_discrepancy_percent: float, transit_temp_anomaly: bool, failed_scans: int) -> dict:
         """
