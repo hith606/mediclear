@@ -444,7 +444,7 @@ const ConsumerPortal = () => {
       <header className="bg-white border-b border-gray-100 py-4 px-6 md:px-12 flex items-center justify-between shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
         <div className="flex items-center gap-3">
           <MedicalBriefcaseIcon />
-          <span className="font-semibold text-lg text-blue-700 font-sans tracking-tight">MediClear Enterprise</span>
+          <span className="font-semibold text-lg text-blue-700 font-sans tracking-tight">MediCare Enterprise</span>
         </div>
 
         <div className="flex items-center gap-4 text-slate-500">
@@ -1009,7 +1009,7 @@ const ConsumerPortal = () => {
       {/* Footer Banner */}
       <footer className="w-full bg-[#f3f6fc] border-t border-gray-200/50 py-6 px-6 md:px-12 flex flex-col md:flex-row justify-between items-center gap-4 text-xs">
         <div className="text-slate-500 font-medium text-center md:text-left">
-          © 2026 MediClear Systems. All rights reserved. Clinical Data Integrity Verified.
+          © 2026 MediCare Systems. All rights reserved. Clinical Data Integrity Verified.
         </div>
         <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-slate-600">
           <a href="#privacy" className="hover:text-blue-600 transition-colors font-semibold">Privacy Policy</a>

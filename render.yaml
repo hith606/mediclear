@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: mediclear-backend
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install --no-cache-dir -r requirements.txt && python app/train_models.py
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --timeout-keep-alive 30
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.10.14"
+      - key: MONGODB_URL
+        sync: false
+      - key: DATABASE_NAME
+        value: mediclear
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: QR_SECRET_KEY
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false

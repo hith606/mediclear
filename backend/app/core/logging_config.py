@@ -13,6 +13,6 @@ def setup_logging():
     logging.getLogger("uvicorn").setLevel(logging.INFO)
     logging.getLogger("motor").setLevel(logging.WARNING)
     
-    logger = logging.getLogger("mediclear")
+    logger = logging.getLogger("medicare")
     logger.setLevel(logging.INFO)
     logger.info("Logging configured.")

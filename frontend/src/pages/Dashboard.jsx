@@ -120,7 +120,7 @@ const Dashboard = () => {
         </div>
         <h1 className="text-2xl font-bold text-slate-900 font-sans">Verification in Progress</h1>
         <p className="text-sm text-slate-600 mt-3 leading-relaxed">
-          Welcome to the MediClear network, <strong className="text-slate-900">{user.full_name}</strong>. 
+          Welcome to the MediCare network, <strong className="text-slate-900">{user.full_name}</strong>. 
           Your request to operate as a verified <strong className="text-slate-900">{user.role}</strong> node has been received 
           and is currently queued in the national approval registry.
         </p>

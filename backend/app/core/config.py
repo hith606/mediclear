@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     TWILIO_AUTH_TOKEN: str = "mockauthtoken"
     TWILIO_FROM_NUMBER: str = "+15017122661"
     SENDGRID_API_KEY: str = "SG.mockkey"
-    FROM_EMAIL: str = "alerts@mediclear-supplychain.com"
+    FROM_EMAIL: str = "alerts@medicare-supplychain.com"
 
     class Config:
         env_file = ".env"

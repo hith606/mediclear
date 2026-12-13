@@ -5,7 +5,7 @@ import numpy as np
 import logging
 from datetime import datetime
 
-logger = logging.getLogger("mediclear.ai")
+logger = logging.getLogger("medicare.ai")
 
 
 def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

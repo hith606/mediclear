@@ -10,20 +10,60 @@ const API_BASE_URL =
     ? 'http://localhost:8000/api/v1'
     : ENV_API_URL || 'http://localhost:8000/api/v1';
 
-// Lightweight in-memory GET cache for instant page switching (cleared on mutations/logout)
+// Lightweight in-memory + sessionStorage GET cache for instant page switches & browser reloads
 const pageDataCache = new Map();
+const SESSION_CACHE_PREFIX = 'mc_cache:';
 
-export const getCachedData = (key) => pageDataCache.get(key) ?? null;
+export const getCachedData = (key) => {
+  if (pageDataCache.has(key)) return pageDataCache.get(key);
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
+      const raw = window.sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${key}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        pageDataCache.set(key, parsed);
+        return parsed;
+      }
+    } catch {
+      // Ignore corrupt/restricted storage
+    }
+  }
+  return null;
+};
+
 export const setCachedData = (key, value) => {
   pageDataCache.set(key, value);
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
+      window.sessionStorage.setItem(`${SESSION_CACHE_PREFIX}${key}`, JSON.stringify(value));
+    } catch {
+      // Ignore storage quota exceeded errors
+    }
+  }
 };
+
 export const clearApiCache = () => {
   pageDataCache.clear();
+  if (typeof window !== 'undefined' && window.sessionStorage) {
+    try {
+      Object.keys(window.sessionStorage)
+        .filter((k) => k.startsWith(SESSION_CACHE_PREFIX))
+        .forEach((k) => window.sessionStorage.removeItem(k));
+    } catch {
+      // Ignore storage access errors
+    }
+  }
 };
+
+// Fire-and-forget warmup ping to wake sleeping Render instances immediately on page load
+if (typeof window !== 'undefined' && API_BASE_URL.includes('onrender.com')) {
+  const healthUrl = `${API_BASE_URL.replace(/\/api\/v1\/?$/, '')}/health`;
+  fetch(healthUrl, { mode: 'cors', keepalive: true }).catch(() => {});
+}
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },

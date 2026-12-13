@@ -1,3 +1,4 @@
+import importlib.util
 import cv2
 import numpy as np
 import logging
@@ -6,15 +7,12 @@ from PIL import Image, ImageDraw, ImageFont
 import io
 import os
 
-logger = logging.getLogger("mediclear.opencv")
+logger = logging.getLogger("medicare.opencv")
 
-# Try to import easyocr, with a fallback flag
-try:
-    import easyocr  # type: ignore
-    EASYOCR_AVAILABLE = True
-except ImportError:
-    EASYOCR_AVAILABLE = False
-    logger.warning("easyocr library not installed. OCR extraction will operate in simulation mode.")
+# Check EasyOCR availability lazily so PyTorch/OCR aren't imported during Render cold start
+EASYOCR_AVAILABLE = importlib.util.find_spec("easyocr") is not None
+if not EASYOCR_AVAILABLE:
+    logger.info("easyocr library not installed. OCR extraction will operate in lightweight CV mode.")
 
 class OpenCVService:
     _reader = None
@@ -22,12 +20,13 @@ class OpenCVService:
     @classmethod
     def get_ocr_reader(cls):
         """
-        Lazy-loads EasyOCR Reader.
+        Lazy-loads EasyOCR Reader only when package OCR verification is invoked.
         """
         if not EASYOCR_AVAILABLE:
             return None
         if cls._reader is None:
             try:
+                import easyocr  # type: ignore
                 # Initialize reader for English
                 logger.info("Initializing EasyOCR reader (this might take a moment)...")
                 cls._reader = easyocr.Reader(['en'], gpu=False)  # Set gpu=False for cpu fallback compatibility
@@ -64,7 +63,7 @@ class OpenCVService:
         draw.rectangle([(17, 17), (583, 70)], fill="#1e40af")
         
         # Draw texts
-        draw.text((30, 30), "MEDICLEAR VERIFIED PHARMACEUTICAL", fill="white", font=font)
+        draw.text((30, 30), "MEDICARE VERIFIED PHARMACEUTICAL", fill="white", font=font)
         draw.text((30, 90), f"Brand Name: {name}", fill="black", font=font)
         draw.text((30, 130), f"Generic Name: {generic_name}", fill="black", font=font)
         draw.text((30, 170), f"Formulation: {formulation}", fill="black", font=font)

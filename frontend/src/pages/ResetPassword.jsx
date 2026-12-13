@@ -44,7 +44,7 @@ const ResetPassword = () => {
       <header className="h-16 border-b border-slate-200/80 px-6 md:px-12 flex items-center justify-between bg-white z-20 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
         <div className="flex items-center gap-2">
           <ShieldCheck className="text-blue-600" size={22} />
-          <span className="font-extrabold text-base text-blue-600 tracking-wide font-sans">MediClear Enterprise</span>
+          <span className="font-extrabold text-base text-blue-600 tracking-wide font-sans">MediCare Enterprise</span>
         </div>
         <Link
           to="/login"

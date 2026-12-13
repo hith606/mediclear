@@ -69,7 +69,7 @@ const Register = () => {
               <ShieldCheck size={28} />
             </div>
             <h1 className="text-2xl font-bold text-slate-800 font-sans">Create Account</h1>
-            <p className="text-sm text-slate-500 mt-1">Join the MediClear Supply Chain Network</p>
+            <p className="text-sm text-slate-500 mt-1">Join the MediCare Supply Chain Network</p>
           </div>
 
           {error && (

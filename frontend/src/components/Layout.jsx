@@ -125,7 +125,7 @@ const Layout = ({ children }) => {
           </div>
           <div>
             <h1 className="text-base font-extrabold font-sans tracking-tight leading-none text-blue-600">
-              {isConsumer ? 'Medicare' : 'MediClear'}
+              MediCare
             </h1>
             <span className="text-[10px] font-sans uppercase tracking-wider font-bold block mt-1 text-slate-500">
               {isConsumer ? 'SUPPLY CHAIN ADMIN' : 'Supply Integrity'}
@@ -212,7 +212,7 @@ const Layout = ({ children }) => {
           <div className="flex items-center gap-3 md:hidden">
             <ShieldCheck size={28} className="text-blue-600" />
             <span className="font-bold text-lg text-slate-800">
-              {isConsumer ? 'Medicare' : 'MediClear'}
+              MediCare
             </span>
           </div>
 

@@ -53,7 +53,7 @@ async def verify_serial_ai(req: ScanVerificationRequest):
             regulators.append({"email": r["email"], "phone_number": r.get("phone_number")})
         
         NotificationService.send_email(
-            to_email="regulator-alerts@mediclear.gov",
+            to_email="regulator-alerts@medicare.gov",
             subject="CRITICAL ALERT: Unregistered QR Code Scanned",
             body=f"An unregistered QR serial number ({req.serial_number}) was scanned at {req.location_name}. Verification failed."
         )
@@ -159,7 +159,7 @@ async def verify_serial_ai(req: ScanVerificationRequest):
         
         # Trigger regulatory notification
         NotificationService.send_email(
-            to_email="alerts@mediclear-regulatory.gov",
+            to_email="alerts@medicare-regulatory.gov",
             subject=f"AI SECURITY EXCEPTION: Suspicious QR Verification Activity",
             body=(
                 f"Batch {scan_ledger['batch_number']} of drug {medicine['name'] if medicine else 'N/A'} "

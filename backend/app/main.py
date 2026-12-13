@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.core.config import settings
 from app.core.database import connect_to_mongo, close_mongo_connection
@@ -10,7 +11,7 @@ from app.routes import auth, medicine, tracking, ai_engine, opencv_verification,
 
 # Configure logging
 setup_logging()
-logger = logging.getLogger("mediclear.main")
+logger = logging.getLogger("medicare.main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -31,6 +32,9 @@ app = FastAPI(
     redoc_url=f"{settings.API_V1_STR}/redoc",
     lifespan=lifespan
 )
+
+# Compress JSON/API payloads > 500 bytes for faster Render -> Vercel transfers
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # CORS Policy configuration
 app.add_middleware(
@@ -57,6 +61,11 @@ async def root():
         "service": settings.PROJECT_NAME,
         "docs_url": f"{settings.API_V1_STR}/docs"
     }
+
+@app.get("/health")
+async def health_check():
+    """Lightweight health probe for Render zero-downtime checks & frontend cold-start warmups."""
+    return {"status": "ok"}
 
 if __name__ == "__main__":
     import uvicorn

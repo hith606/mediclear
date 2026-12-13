@@ -291,7 +291,7 @@ async def submit_counterfeit_report(report: CounterfeitReportCreate):
     
     # Notify Regulatory authorities immediately
     NotificationService.send_email(
-        to_email="recalls-alerts@mediclear.gov",
+        to_email="recalls-alerts@medicare.gov",
         subject=f"ALERT: Counterfeit Medicine Reported - {report.serial_number}",
         body=(
             f"A suspicious product scan was reported by a consumer at {report.location_name}.\n\n"
