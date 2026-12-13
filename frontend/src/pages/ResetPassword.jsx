@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { api } from '../services/api';
-import MediCareLogo from '../components/MediCareLogo';
+import MediCareLogo, { MediCareIcon } from '../components/MediCareLogo';
 import { User, Mail, Lock } from 'lucide-react';
 
 const ResetPassword = () => {
@@ -55,9 +55,7 @@ const ResetPassword = () => {
       <div className="flex-1 flex items-center justify-center px-4 py-12">
         <div className="w-full max-w-md p-8 rounded-2xl bg-white border border-slate-200/80 shadow-sm relative z-10">
           <div className="flex flex-col items-center mb-8">
-            <div className="p-3 bg-blue-600 rounded-2xl text-white mb-3 shadow-md shadow-blue-500/20">
-              <ShieldCheck size={28} />
-            </div>
+            <MediCareIcon size={48} className="mb-3" />
             <h1 className="text-2xl font-bold text-slate-900 font-sans">Reset Password</h1>
             <p className="text-sm text-slate-500 mt-1">Configure fresh credentials for your node</p>
           </div>

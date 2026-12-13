@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { api } from '../services/api';
-import MediCareLogo, { MediCareIcon } from '../components/MediCareLogo';
+import MediCareLogo from '../components/MediCareLogo';
+import loginHeroImg from '../assets/login-hero.png';
 import { 
-  ShieldCheck, 
   User, 
-  Lock, 
   Eye, 
   EyeOff, 
   Shield, 
@@ -83,42 +82,17 @@ const Login = () => {
       <div className="flex-1 flex flex-col md:flex-row">
         
         {/* Left Panel: Clinical Branding Info */}
-        <div className="w-full md:w-1/2 bg-[#f0f3ff] p-8 md:p-16 flex flex-col justify-between items-center text-center">
-          <div className="hidden md:block" />
-          
-          <div className="max-w-md space-y-6 my-auto flex flex-col items-center">
-            {/* MediCare shield brand icon */}
-            <MediCareIcon size={72} className="mb-1" />
-            
+        <div className="w-full md:w-1/2 bg-gradient-to-br from-[#eef3ff] via-[#f4f7ff] to-[#e6eeff] p-8 md:p-14 flex flex-col justify-center items-center text-center">
+          <div className="max-w-md space-y-6 flex flex-col items-center">
+            <img
+              src={loginHeroImg}
+              alt="MediCare Supply Chain Verification"
+              className="w-full max-w-[340px] rounded-2xl shadow-lg shadow-blue-900/10 border border-white/80 object-contain"
+            />
+
             <h1 className="text-3xl md:text-4xl font-extrabold text-blue-950 tracking-tight leading-tight whitespace-pre-line">
               {"MediCare:\nLogin Portal"}
             </h1>
-            
-            <p className="text-sm md:text-base text-gray-600 leading-relaxed font-normal">
-              Access the PharmaTrack Enterprise portal to manage clinical trial data with SOC 2 Type II compliance and end-to-end encryption.
-            </p>
-          </div>
-
-          {/* Compliance features badges list */}
-          <div className="flex items-center justify-center gap-6 mt-8">
-            <div className="flex flex-col items-center gap-1.5">
-              <div className="p-2 bg-white rounded-lg border border-gray-200 text-green-500 shadow-sm">
-                <ShieldCheck size={18} />
-              </div>
-              <span className="text-[9px] font-bold text-gray-500 tracking-wider uppercase">FDA COMPLIANT</span>
-            </div>
-            <div className="flex flex-col items-center gap-1.5">
-              <div className="p-2 bg-white rounded-lg border border-gray-200 text-blue-500 shadow-sm">
-                <Shield size={18} />
-              </div>
-              <span className="text-[9px] font-bold text-gray-500 tracking-wider uppercase">SOC 2 TYPE II</span>
-            </div>
-            <div className="flex flex-col items-center gap-1.5">
-              <div className="p-2 bg-white rounded-lg border border-gray-200 text-blue-600 shadow-sm">
-                <Lock size={18} />
-              </div>
-              <span className="text-[9px] font-bold text-gray-500 tracking-wider uppercase">E2E ENCRYPTED</span>
-            </div>
           </div>
         </div>
 
