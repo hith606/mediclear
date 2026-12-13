@@ -22,6 +22,7 @@ class TimelineEvent(BaseModel):
     role: str
     location: str
     coordinates: Optional[GeoCoordinates] = None
+    signature_data: Optional[str] = None
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
 class ShipmentBase(BaseModel):
@@ -36,6 +37,9 @@ class ShipmentBase(BaseModel):
     origin_coordinates: Optional[GeoCoordinates] = None
     destination_location: Optional[str] = None
     destination_coordinates: Optional[GeoCoordinates] = None
+    delivery_signature: Optional[str] = None
+    signed_by: Optional[str] = None
+    signed_at: Optional[datetime] = None
 
 class ShipmentCreate(BaseModel):
     """Payload submitted when dispatching a shipment with From (location) and optional To destination."""

@@ -18,6 +18,9 @@ class UpdateLocationRequest(BaseModel):
 class ReceiveShipmentRequest(BaseModel):
     location: str
     coordinates: Optional[GeoCoordinates] = None
+    # Pharmacy acceptance captures a base64 canvas signature image as proof of delivery.
+    signature_data: Optional[str] = None
+    signed_by: Optional[str] = None
 
 # Create a new shipment
 @router.post("/shipments", response_model=ShipmentResponse, status_code=status.HTTP_201_CREATED)
@@ -122,25 +125,35 @@ async def create_shipment(
     
     return shipment_dict
 
-# Get list of shipments (outgoing and incoming)
+# Get list of shipments (outgoing, incoming, plus downstream legs for Manufacturer tracking)
 @router.get("/shipments", response_model=List[ShipmentResponse])
 async def list_shipments(
     user: dict = Depends(get_approved_user)
 ):
     db = get_database()
     uid = str(user["_id"])
-    
-    query = {
-        "$or": [
-            {"sender_id": uid},
-            {"receiver_id": uid}
-        ]
-    }
-    
+
+    or_filters = [
+        {"sender_id": uid},
+        {"receiver_id": uid}
+    ]
+
+    # Manufacturers can also track Distributor -> Pharmacy shipments of their batches and see delivery proof.
+    if user["role"] == UserRole.MANUFACTURER:
+        mfg_batches = []
+        batch_cursor = db.batches.find({"manufacturer_id": uid}, {"batch_number": 1})
+        async for b in batch_cursor:
+            if b.get("batch_number"):
+                mfg_batches.append(b["batch_number"])
+        if mfg_batches:
+            or_filters.append({"batch_number": {"$in": mfg_batches}})
+
+    query = {"$or": or_filters}
+
     # Regulator sees all shipments
     if user["role"] == UserRole.REGULATOR:
         query = {}
-        
+
     cursor = db.shipments.find(query).sort("updated_at", -1)
     shipments = []
     async for s in cursor:
@@ -148,21 +161,22 @@ async def list_shipments(
         shipments.append(s)
     return shipments
 
-# Update shipment current location in-transit
+# Update shipment current location in-transit (Distributor logistics only)
 @router.put("/shipments/{shipment_id}/location", response_model=ShipmentResponse)
 async def update_shipment_location(
     shipment_id: str,
     req: UpdateLocationRequest,
-    user: dict = Depends(require_role([UserRole.MANUFACTURER, UserRole.DISTRIBUTOR]))
+    user: dict = Depends(require_role([UserRole.DISTRIBUTOR]))
 ):
     db = get_database()
     shipment = await db.shipments.find_one({"shipment_id": shipment_id})
     if not shipment:
         raise HTTPException(status_code=404, detail="Shipment not found.")
-        
-    if shipment["sender_id"] != str(user["_id"]):
-        raise HTTPException(status_code=403, detail="Only the sender of the shipment can update transit locations.")
-        
+
+    uid = str(user["_id"])
+    if shipment["sender_id"] != uid and shipment["receiver_id"] != uid:
+        raise HTTPException(status_code=403, detail="Only the assigned Distributor for this shipment can update live logistics GPS.")
+
     if shipment["status"] != ShipmentStatus.IN_TRANSIT:
         raise HTTPException(status_code=400, detail="Transit location updates are only valid for In Transit shipments.")
 
@@ -206,6 +220,19 @@ async def receive_shipment(
     if shipment["status"] != ShipmentStatus.IN_TRANSIT:
         raise HTTPException(status_code=400, detail="Only shipments in transit can be received.")
 
+    signature_data = (req.signature_data or "").strip() or None
+    if user["role"] == UserRole.PHARMACY:
+        if not signature_data or not signature_data.startswith("data:image/"):
+            raise HTTPException(
+                status_code=400,
+                detail="Pharmacy custody acceptance requires a drawn signature as delivery proof."
+            )
+    if signature_data and len(signature_data) > 500_000:
+        raise HTTPException(status_code=400, detail="Signature image is too large.")
+
+    now_utc = datetime.now(timezone.utc)
+    signer_name = (req.signed_by or "").strip() or user["full_name"]
+
     event = TimelineEvent(
         action="Received",
         actor_id=str(user["_id"]),
@@ -213,17 +240,24 @@ async def receive_shipment(
         role=user["role"],
         location=req.location,
         coordinates=req.coordinates,
-        timestamp=datetime.now(timezone.utc)
+        signature_data=signature_data,
+        timestamp=now_utc
     )
+
+    update_fields = {
+        "status": ShipmentStatus.DELIVERED,
+        "updated_at": now_utc
+    }
+    if signature_data:
+        update_fields["delivery_signature"] = signature_data
+        update_fields["signed_by"] = signer_name
+        update_fields["signed_at"] = now_utc
 
     await db.shipments.update_one(
         {"shipment_id": shipment_id},
         {
             "$push": {"timeline": event.model_dump()},
-            "$set": {
-                "status": ShipmentStatus.DELIVERED,
-                "updated_at": datetime.now(timezone.utc)
-            }
+            "$set": update_fields
         }
     )
     

@@ -327,3 +327,122 @@ def test_shipment_origin_and_destination_timeline():
     assert len(tl["timeline"]) == 1
     assert tl["timeline"][0]["location"] == "Mumbai Hub"
 
+
+def test_distributor_only_live_gps_and_pharmacy_signature_proof():
+    from bson import ObjectId
+    from app.core.security import create_access_token
+
+    class AsyncCursorMock:
+        def __init__(self, items):
+            self._items = list(items)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        def __aiter__(self):
+            self._iter = iter(self._items)
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(self._iter)
+            except StopIteration:
+                raise StopAsyncIteration
+
+    mfg_id = ObjectId()
+    dist_id = ObjectId()
+    pharm_id = ObjectId()
+    serial = "MC-SKU-ASP-500-B-ASP-001-0001"
+    now_utc = datetime.now(timezone.utc)
+
+    shipment_doc = {
+        "_id": ObjectId(),
+        "shipment_id": "SH-TEST-PROOF-01",
+        "batch_number": "B-ASP-001",
+        "medicine_sku": "SKU-ASP-500",
+        "sender_id": str(dist_id),
+        "receiver_id": str(pharm_id),
+        "status": "In Transit",
+        "serial_numbers": [serial],
+        "origin_location": "Distributor Hub",
+        "timeline": [],
+        "created_at": now_utc,
+        "updated_at": now_utc,
+    }
+
+    async def users_find_one(query):
+        uname = query.get("username")
+        if uname == "mfg1":
+            return {"_id": mfg_id, "username": "mfg1", "full_name": "PharmaCorp", "role": "Manufacturer", "status": "Approved"}
+        if uname == "dist1":
+            return {"_id": dist_id, "username": "dist1", "full_name": "LogisticsLink", "role": "Distributor", "status": "Approved"}
+        if uname == "pharm1":
+            return {"_id": pharm_id, "username": "pharm1", "full_name": "WellnessMeds", "role": "Pharmacy", "status": "Approved"}
+        return None
+
+    async def update_shipment(_query, update_ops):
+        if "$push" in update_ops and "timeline" in update_ops["$push"]:
+            shipment_doc["timeline"].append(update_ops["$push"]["timeline"])
+        if "$set" in update_ops:
+            shipment_doc.update(update_ops["$set"])
+
+    mock_db.users.find_one = AsyncMock(side_effect=users_find_one)
+    mock_db.shipments.find_one = AsyncMock(side_effect=lambda *_a, **_kw: shipment_doc)
+    mock_db.shipments.update_one = AsyncMock(side_effect=update_shipment)
+    mock_db.scans.update_one = AsyncMock()
+    mock_db.activity_logs.insert_one = AsyncMock()
+    mock_db.batches.find = MagicMock(side_effect=lambda *_a, **_kw: AsyncCursorMock([{"batch_number": "B-ASP-001"}]))
+    mock_db.shipments.find = MagicMock(side_effect=lambda *_a, **_kw: AsyncCursorMock([shipment_doc]))
+
+    mfg_token = create_access_token("mfg1", "Manufacturer")
+    dist_token = create_access_token("dist1", "Distributor")
+    pharm_token = create_access_token("pharm1", "Pharmacy")
+
+    # 1. Manufacturer cannot push live GPS/transit updates
+    mfg_gps_res = client.put(
+        "/api/v1/tracking/shipments/SH-TEST-PROOF-01/location",
+        headers={"Authorization": f"Bearer {mfg_token}"},
+        json={"location": "Pune", "coordinates": {"lat": 18.5204, "lng": 73.8567}},
+    )
+    assert mfg_gps_res.status_code == 403
+
+    # 2. Distributor can push live GPS/transit updates
+    dist_gps_res = client.put(
+        "/api/v1/tracking/shipments/SH-TEST-PROOF-01/location",
+        headers={"Authorization": f"Bearer {dist_token}"},
+        json={"location": "Pune Bypass (Live GPS)", "coordinates": {"lat": 18.5204, "lng": 73.8567}},
+    )
+    assert dist_gps_res.status_code == 200
+
+    # 3. Pharmacy cannot accept without signature
+    no_sig_res = client.put(
+        "/api/v1/tracking/shipments/SH-TEST-PROOF-01/receive",
+        headers={"Authorization": f"Bearer {pharm_token}"},
+        json={"location": "WellnessMeds Counter", "coordinates": {"lat": 12.9716, "lng": 77.5946}},
+    )
+    assert no_sig_res.status_code == 400
+
+    # 4. Pharmacy signs and accepts -> Manufacturer sees signature proof on list_shipments
+    fake_sig = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    sig_res = client.put(
+        "/api/v1/tracking/shipments/SH-TEST-PROOF-01/receive",
+        headers={"Authorization": f"Bearer {pharm_token}"},
+        json={
+            "location": "WellnessMeds Counter",
+            "coordinates": {"lat": 12.9716, "lng": 77.5946},
+            "signature_data": fake_sig,
+            "signed_by": "Dr. Anita Rao",
+        },
+    )
+    assert sig_res.status_code == 200
+    assert sig_res.json()["delivery_signature"] == fake_sig
+    assert sig_res.json()["signed_by"] == "Dr. Anita Rao"
+
+    mfg_list = client.get(
+        "/api/v1/tracking/shipments",
+        headers={"Authorization": f"Bearer {mfg_token}"},
+    )
+    assert mfg_list.status_code == 200
+    assert mfg_list.json()[0]["delivery_signature"] == fake_sig
+
+

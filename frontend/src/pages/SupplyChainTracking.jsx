@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { api, getCachedData, setCachedData } from '../services/api';
 import GeoMap from '../components/GeoMap';
 import LocationSearchInput from '../components/LocationSearchInput';
+import SignaturePad from '../components/SignaturePad';
 import { getBrowserCoordinatesDetailed, formatGeoError, reverseGeocode } from '../utils/geo';
 import { 
   Truck, ArrowRight, CheckCircle, Navigation, MapPin, 
@@ -48,11 +49,13 @@ const SupplyChainTracking = () => {
     lng: ''
   });
 
-  // Receive Cargo Form State
+  // Receive Cargo Form State (Pharmacy also attaches drawn signature proof)
   const [receiveForm, setReceiveForm] = useState({
     location: '',
     lat: '',
-    lng: ''
+    lng: '',
+    signature_data: '',
+    signed_by: ''
   });
 
   const [loading, setLoading] = useState(false);
@@ -160,7 +163,7 @@ const SupplyChainTracking = () => {
     }
   };
 
-  // Handles clicks on the Route Audit map to draft a Receipt (receiver) or Transit (sender) stop.
+  // Handles clicks on the Route Audit map to draft a Receipt (receiver) or Transit (Distributor) stop.
   const handleTrackerMapClick = async ({ lat, lng }) => {
     if (!selectedShipment || selectedShipment.status !== 'In Transit' || !user) return;
     const roundedLat = Number(lat.toFixed(6));
@@ -168,16 +171,20 @@ const SupplyChainTracking = () => {
     const place = await reverseGeocode(roundedLat, roundedLng);
 
     if (selectedShipment.receiver_id === user._id) {
-      setReceiveForm({ location: place, lat: roundedLat, lng: roundedLng });
+      setReceiveForm((prev) => ({ ...prev, location: place, lat: roundedLat, lng: roundedLng }));
       setSuccess(`Receipt point picked on map: ${place}`);
-    } else if (selectedShipment.sender_id === user._id) {
+    } else if (user.role === 'Distributor' && selectedShipment.sender_id === user._id) {
       setTransitUpdate({ location: place, lat: roundedLat, lng: roundedLng });
       setSuccess(`Transit point picked on map: ${place}`);
     }
   };
 
-  // Toggles continuous browser GPS tracking, plotting a live dot and pushing timeline pings every 15s.
+  // Toggles continuous browser GPS tracking for Distributors (Manufacturers can only track path).
   const toggleLiveTracking = () => {
+    if (user?.role !== 'Distributor') {
+      setError('Only the Distributor can start Live Logistics GPS. Manufacturers can track route progress here.');
+      return;
+    }
     if (liveTracking) {
       stopLiveTracking();
       return;
@@ -387,12 +394,21 @@ const SupplyChainTracking = () => {
       if (receiveForm.lat === '' || receiveForm.lng === '' || !Number.isFinite(lat) || !Number.isFinite(lng)) {
         throw new Error('Please click the map, use GPS, or enter Receipt Latitude/Longitude coordinates.');
       }
+      if (user?.role === 'Pharmacy' && !receiveForm.signature_data) {
+        throw new Error('Please draw your signature to confirm Pharmacy delivery proof.');
+      }
       await api.tracking.receiveShipment(shipmentId, {
         location: receiveForm.location,
-        coordinates: { lat, lng }
+        coordinates: { lat, lng },
+        ...(receiveForm.signature_data
+          ? {
+              signature_data: receiveForm.signature_data,
+              signed_by: receiveForm.signed_by?.trim() || user?.full_name,
+            }
+          : {}),
       });
       setSuccess('Cargo custody received and registered successfully!');
-      setReceiveForm({ location: '', lat: '', lng: '' });
+      setReceiveForm({ location: '', lat: '', lng: '', signature_data: '', signed_by: '' });
       await loadData();
       setSelectedShipment(null);
     } catch (err) {
@@ -528,7 +544,9 @@ const SupplyChainTracking = () => {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-[10px] text-slate-500 uppercase tracking-wider font-bold">Live Medicine Route Map</div>
-                    {selectedShipment.status === 'In Transit' && selectedShipment.sender_id === user?._id && (
+                    {selectedShipment.status === 'In Transit' &&
+                    user?.role === 'Distributor' &&
+                    (selectedShipment.sender_id === user._id || selectedShipment.receiver_id === user._id) ? (
                       <button
                         type="button"
                         onClick={toggleLiveTracking}
@@ -540,6 +558,13 @@ const SupplyChainTracking = () => {
                       >
                         {liveTracking ? 'Stop Live GPS' : 'Start Live GPS'}
                       </button>
+                    ) : (
+                      selectedShipment.status === 'In Transit' &&
+                      user?.role === 'Manufacturer' && (
+                        <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                          Tracking Only (Distributor operates Live GPS)
+                        </span>
+                      )
                     )}
                   </div>
                   {liveTracking && liveStatus && (
@@ -551,7 +576,13 @@ const SupplyChainTracking = () => {
                     height="240px"
                     emptyText="No GPS coordinates logged for this shipment."
                     focusPoint={mapFocusPoint}
-                    onMapClick={selectedShipment.status === 'In Transit' ? handleTrackerMapClick : null}
+                    onMapClick={
+                      selectedShipment.status === 'In Transit' &&
+                      (selectedShipment.receiver_id === user?._id ||
+                        (user?.role === 'Distributor' && selectedShipment.sender_id === user?._id))
+                        ? handleTrackerMapClick
+                        : null
+                    }
                     markers={[
                       ...selectedShipment.timeline
                         .filter((ev) => ev.coordinates)
@@ -578,7 +609,8 @@ const SupplyChainTracking = () => {
                           }]
                         : []),
                       ...(selectedShipment.status === 'In Transit' &&
-                      selectedShipment.sender_id === user?._id &&
+                      user?.role === 'Distributor' &&
+                      (selectedShipment.sender_id === user._id || selectedShipment.receiver_id === user._id) &&
                       transitUpdate.lat !== '' &&
                       transitUpdate.lng !== '' &&
                       Number.isFinite(parseFloat(transitUpdate.lat)) &&
@@ -634,7 +666,9 @@ const SupplyChainTracking = () => {
                         : []
                     }
                   />
-                  {selectedShipment.status === 'In Transit' && (
+                  {selectedShipment.status === 'In Transit' &&
+                  (selectedShipment.receiver_id === user?._id ||
+                    (user?.role === 'Distributor' && selectedShipment.sender_id === user?._id)) && (
                     <p className="text-[10px] text-slate-400">
                       Tip: Click anywhere on the map to auto-fill your {selectedShipment.receiver_id === user?._id ? 'Receipt' : 'Transit'} coordinates &amp; address.
                     </p>
@@ -673,7 +707,35 @@ const SupplyChainTracking = () => {
                   </div>
                 </div>
 
-                {/* Receiver Actions */}
+                {/* Verified Pharmacy Signature Proof (visible to Distributor, Manufacturer & Regulator) */}
+                {selectedShipment.delivery_signature && (
+                  <div className="bg-emerald-50/70 border border-emerald-200 p-4 rounded-xl space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
+                        <CheckCircle size={14} className="text-emerald-600" />
+                        <span>Verified Pharmacy Delivery Proof</span>
+                      </span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 bg-white text-emerald-700 border border-emerald-200 rounded-full">
+                        Signed Receipt
+                      </span>
+                    </div>
+                    <div className="bg-white border border-emerald-100 rounded-lg p-2 flex items-center justify-center">
+                      <img
+                        src={selectedShipment.delivery_signature}
+                        alt="Pharmacy delivery signature proof"
+                        className="max-h-24 object-contain"
+                      />
+                    </div>
+                    <div className="text-[11px] text-emerald-900 flex flex-wrap justify-between gap-1">
+                      <span>Signed by: <strong>{selectedShipment.signed_by || 'Pharmacy'}</strong></span>
+                      {selectedShipment.signed_at && (
+                        <span className="text-[10px] text-emerald-700">{new Date(selectedShipment.signed_at).toLocaleString()}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Receiver Actions (Distributor accepts from Manufacturer; Pharmacy accepts with Signature) */}
                 {selectedShipment.status === 'In Transit' && selectedShipment.receiver_id === user._id && (
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-4">
                     <div className="flex items-center justify-between">
@@ -723,19 +785,39 @@ const SupplyChainTracking = () => {
                           />
                         </div>
                       </div>
+                      {user.role === 'Pharmacy' && (
+                        <div className="space-y-3 pt-1">
+                          <div>
+                            <label className="block text-[10px] text-slate-500 font-semibold mb-1 uppercase">Receiver / Pharmacist Name</label>
+                            <input
+                              type="text"
+                              placeholder={user.full_name}
+                              value={receiveForm.signed_by}
+                              onChange={e => setReceiveForm({ ...receiveForm, signed_by: e.target.value })}
+                              className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
+                            />
+                          </div>
+                          <SignaturePad
+                            signerName={receiveForm.signed_by || user.full_name}
+                            onChange={(sig) => setReceiveForm((prev) => ({ ...prev, signature_data: sig }))}
+                          />
+                        </div>
+                      )}
                       <button
                         onClick={() => handleReceiveShipment(selectedShipment.shipment_id)}
                         disabled={loading}
                         className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                       >
-                        Accept Custody
+                        {user.role === 'Pharmacy' ? 'Accept & Sign Delivery Proof' : 'Accept Custody'}
                       </button>
                     </div>
                   </div>
                 )}
 
-                {/* Transit Updates (Sender Actions) */}
-                {selectedShipment.status === 'In Transit' && selectedShipment.sender_id === user._id && (
+                {/* Transit Updates (Distributor Logistics Only — Manufacturers Track Read-Only) */}
+                {selectedShipment.status === 'In Transit' &&
+                user.role === 'Distributor' &&
+                (selectedShipment.sender_id === user._id || selectedShipment.receiver_id === user._id) && (
                   <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-4">
                     <div className="flex items-center justify-between">
                       <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
