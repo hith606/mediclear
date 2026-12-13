@@ -40,13 +40,15 @@ async def _ensure_indexes():
 async def connect_to_mongo():
     logger.info("Connecting to MongoDB...")
     try:
-        # Configure connection pooling & lean minPoolSize for fast Render cold starts
+        # Configure connection pooling, zlib wire compression & lean minPoolSize for Render
         db_instance.client = AsyncIOMotorClient(
             settings.MONGODB_URL,
             connectTimeoutMS=3000,
             serverSelectionTimeoutMS=3000,
             maxPoolSize=50,
             minPoolSize=1,
+            maxIdleTimeMS=45000,
+            compressors="zlib",
         )
         db_instance.db = db_instance.client[settings.DATABASE_NAME]
         db_instance._index_task = asyncio.create_task(_ensure_indexes())

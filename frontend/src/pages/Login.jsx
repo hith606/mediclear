@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { scheduleIdlePrefetch } from '../utils/prefetch';
 import MediCareLogo from '../components/MediCareLogo';
 import loginHeroImg from '../assets/login-hero.png';
 import { 
@@ -22,6 +23,10 @@ const Login = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    return scheduleIdlePrefetch(['/dashboard', '/register']);
+  }, []);
 
   useEffect(() => {
     // Show success alerts from registration redirect

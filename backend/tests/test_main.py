@@ -29,6 +29,8 @@ def test_health_endpoint():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+    head_res = client.head("/health")
+    assert head_res.status_code == 200
 
 def test_user_registration_validation():
     # Attempt registration with incomplete schema (missing password)

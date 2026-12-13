@@ -1,5 +1,4 @@
 import importlib.util
-import cv2
 import numpy as np
 import logging
 import re
@@ -94,6 +93,9 @@ class OpenCVService:
         3. Contour analysis (detecting package edge anomalies, tears/tampering)
         4. EasyOCR label reading cross-checked against medicine_profile and expected_batch
         """
+        # Lazy-import OpenCV only when image comparison is requested to speed up Render startup.
+        import cv2
+
         # Load uploaded image into OpenCV
         nparr = np.frombuffer(uploaded_image_bytes, np.uint8)
         img_upload = cv2.imdecode(nparr, cv2.IMREAD_COLOR)

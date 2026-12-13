@@ -1,6 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
@@ -54,7 +54,7 @@ app.include_router(opencv_verification.router, prefix=f"{settings.API_V1_STR}/op
 app.include_router(consumer.router, prefix=f"{settings.API_V1_STR}/consumer", tags=["Consumer Portal"])
 app.include_router(regulatory.router, prefix=f"{settings.API_V1_STR}/regulatory", tags=["Regulatory recall & monitoring Dashboard"])
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {
         "status": "online",
@@ -62,9 +62,10 @@ async def root():
         "docs_url": f"{settings.API_V1_STR}/docs"
     }
 
-@app.get("/health")
-async def health_check():
-    """Lightweight health probe for Render zero-downtime checks & frontend cold-start warmups."""
+@app.api_route("/health", methods=["GET", "HEAD"])
+async def health_check(response: Response):
+    """Lightweight GET/HEAD probe for Render health checks & uptime keep-alive monitors."""
+    response.headers["Cache-Control"] = "no-store"
     return {"status": "ok"}
 
 if __name__ == "__main__":

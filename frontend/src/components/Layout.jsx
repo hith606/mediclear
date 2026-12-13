@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { api, clearApiCache } from '../services/api';
+import { prefetchRoute, scheduleIdlePrefetch } from '../utils/prefetch';
 import MediCareLogo, { MediCareIcon } from './MediCareLogo';
 import { 
   ShieldCheck, LayoutDashboard, Database, QrCode, 
@@ -52,6 +53,22 @@ const Layout = ({ children }) => {
       }
     };
   };
+
+  // Prefetch the user's allowed route chunks during browser idle time for instant navigation.
+  useEffect(() => {
+    if (!user) return undefined;
+    const role = user.role;
+    const isConsumer = role === 'Consumer';
+    const rolePaths = isConsumer
+      ? ['/dashboard', '/verify']
+      : {
+          Manufacturer: ['/dashboard', '/batches', '/logistics'],
+          Distributor: ['/dashboard', '/logistics'],
+          Pharmacy: ['/dashboard', '/logistics', '/image-verification'],
+          'Regulatory Authority': ['/dashboard', '/image-verification', '/regulatory', '/ai-anomalies'],
+        }[role] || ['/dashboard'];
+    return scheduleIdlePrefetch(rolePaths);
+  }, [user]);
 
   if (!user) return null;
 
@@ -140,6 +157,8 @@ const Layout = ({ children }) => {
               <Link
                 key={item.name}
                 to={item.path}
+                onMouseEnter={() => prefetchRoute(item.path)}
+                onFocus={() => prefetchRoute(item.path)}
                 className={`flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-xl transition-all duration-150 ${
                   isActive
                     ? 'bg-blue-50/80 text-[#1e52d3] border-r-4 border-[#1e52d3] rounded-r-none font-semibold'
