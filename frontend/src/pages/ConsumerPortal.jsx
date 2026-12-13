@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Html5Qrcode } from 'html5-qrcode';
 import { api } from '../services/api';
+import MediCareLogo, { MediCareIcon } from '../components/MediCareLogo';
 import GeoMap from '../components/GeoMap';
 import LocationSearchInput from '../components/LocationSearchInput';
 import { getBrowserCoordinates, getBrowserCoordinatesDetailed, reverseGeocode } from '../utils/geo';
@@ -124,12 +125,6 @@ const extractSerialAndSigFromInput = (input) => {
 
   return { serial, sig };
 };
-
-const MedicalBriefcaseIcon = () => (
-  <svg className="w-6 h-6 text-blue-600 flex-shrink-0 animate-pulse" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-    <path fillRule="evenodd" clipRule="evenodd" d="M8 3C7.44772 3 7 3.44772 7 4V6H4C2.89543 6 2 6.89543 2 8V18C2 19.1046 2.89543 20 4 20H20C21.1046 20 22 19.1046 22 18V8C22 6.89543 21.1046 6 20 6H17V4C17 3.44772 16.5523 3 16 3H8ZM9 5V6H15V5H9ZM4 8H20V18H4V8ZM11 10H13V12H15V14H13V16H11V14H9V12H11V10Z" />
-  </svg>
-);
 
 const BarcodeIcon = () => (
   <svg className="w-6 h-6 text-slate-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" xmlns="http://www.w3.org/2000/svg">
@@ -466,8 +461,7 @@ const ConsumerPortal = () => {
             <ArrowLeft size={14} />
             <span>Back</span>
           </button>
-          <MedicalBriefcaseIcon />
-          <span className="font-semibold text-lg text-blue-700 font-sans tracking-tight">MediCare Enterprise</span>
+          <MediCareLogo size="sm" subtitle="SUPPLY INTEGRITY" />
         </div>
 
         <div className="flex items-center gap-4 text-slate-500">
@@ -498,8 +492,8 @@ const ConsumerPortal = () => {
       <main className="flex-1 max-w-4xl w-full mx-auto px-6 py-12 md:py-16 flex flex-col items-center justify-center">
 
         {/* Centered Hero Icon */}
-        <div className="w-16 h-16 bg-[#e6efff] rounded-2xl flex items-center justify-center mb-6 shadow-sm shadow-blue-100">
-          <ShieldCheck size={32} className="text-blue-600" />
+        <div className="mb-6">
+          <MediCareIcon size={64} />
         </div>
 
         {/* Headings */}

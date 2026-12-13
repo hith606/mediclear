@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { api, clearApiCache } from '../services/api';
+import MediCareLogo, { MediCareIcon } from './MediCareLogo';
 import { 
   ShieldCheck, LayoutDashboard, Database, QrCode, 
   Truck, HelpCircle, FileText, AlertTriangle, 
@@ -119,18 +120,11 @@ const Layout = ({ children }) => {
       {/* Sidebar */}
       <aside className="hidden md:flex flex-col w-64 flex-shrink-0 bg-white border-r border-slate-200/80">
         {/* Sidebar Header */}
-        <div className="flex items-center gap-3 px-6 py-5 border-b border-slate-100">
-          <div className="p-2 bg-blue-600 rounded-xl text-white shadow-sm shadow-blue-500/20">
-            <ShieldCheck size={20} />
-          </div>
-          <div>
-            <h1 className="text-base font-extrabold font-sans tracking-tight leading-none text-blue-600">
-              MediCare
-            </h1>
-            <span className="text-[10px] font-sans uppercase tracking-wider font-bold block mt-1 text-slate-500">
-              {isConsumer ? 'SUPPLY CHAIN ADMIN' : 'Supply Integrity'}
-            </span>
-          </div>
+        <div className="px-5 py-4 border-b border-slate-100">
+          <MediCareLogo
+            size="md"
+            subtitle={isConsumer ? 'SUPPLY CHAIN ADMIN' : 'SUPPLY INTEGRITY'}
+          />
         </div>
 
         {/* Navigation Items */}
@@ -209,10 +203,11 @@ const Layout = ({ children }) => {
       <div className="flex flex-col flex-1 overflow-hidden">
         {/* Top Navbar */}
         <header className="flex items-center justify-between px-6 py-4 border-b bg-white border-slate-200/80">
-          <div className="flex items-center gap-3 md:hidden">
-            <ShieldCheck size={28} className="text-blue-600" />
-            <span className="font-bold text-lg text-slate-800">
-              MediCare
+          <div className="flex items-center gap-2.5 md:hidden">
+            <MediCareIcon size={32} />
+            <span className="font-extrabold text-lg tracking-tight">
+              <span className="text-slate-900">Medi</span>
+              <span className="text-blue-600">Care</span>
             </span>
           </div>
 

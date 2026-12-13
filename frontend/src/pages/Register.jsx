@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
-import { Shield, ShieldCheck, User, Mail, Building, Phone, Lock, Eye, EyeOff } from 'lucide-react';
+import MediCareLogo, { MediCareIcon } from '../components/MediCareLogo';
+import { User, Mail, Building, Phone, Lock, Eye, EyeOff } from 'lucide-react';
 
 const Register = () => {
   const navigate = useNavigate();
@@ -46,11 +47,8 @@ const Register = () => {
     <div className="min-h-screen bg-[#f4f6fc] flex flex-col font-sans text-gray-800 select-none">
       
       {/* Header Bar */}
-      <header className="h-16 border-b border-slate-200/80 px-12 flex items-center justify-between bg-white z-20 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-        <div className="flex items-center gap-2">
-          <Shield className="text-blue-600 fill-blue-600/10" size={22} />
-          <span className="font-extrabold text-base text-blue-600 tracking-wide font-sans">Medicare Supply Chain</span>
-        </div>
+      <header className="h-16 border-b border-slate-200/80 px-6 md:px-12 flex items-center justify-between bg-white z-20 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
+        <MediCareLogo size="sm" subtitle="SUPPLY INTEGRITY" />
         <div>
           <Link 
             to="/login" 
@@ -65,9 +63,7 @@ const Register = () => {
       <div className="flex-1 flex items-center justify-center p-8 md:p-12">
         <div className="w-full max-w-lg p-8 rounded-2xl border border-slate-200/80 bg-white shadow-sm relative z-10">
           <div className="flex flex-col items-center mb-8">
-            <div className="p-3 bg-blue-600 rounded-2xl text-white mb-3 shadow-md shadow-blue-500/20">
-              <ShieldCheck size={28} />
-            </div>
+            <MediCareIcon size={48} className="mb-3" />
             <h1 className="text-2xl font-bold text-slate-800 font-sans">Create Account</h1>
             <p className="text-sm text-slate-500 mt-1">Join the MediCare Supply Chain Network</p>
           </div>

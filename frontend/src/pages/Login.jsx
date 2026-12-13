@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { api } from '../services/api';
+import MediCareLogo, { MediCareIcon } from '../components/MediCareLogo';
 import { 
   ShieldCheck, 
   User, 
   Lock, 
   Eye, 
   EyeOff, 
-  Microscope, 
   Shield, 
   Key, 
   ArrowRight, 
@@ -72,10 +72,7 @@ const Login = () => {
       
       {/* Header Bar */}
       <header className="h-16 border-b border-gray-200 px-6 flex items-center justify-between bg-white z-20">
-        <div className="flex items-center gap-2">
-          <Shield className="text-blue-600 fill-blue-600/10" size={22} />
-          <span className="font-bold text-lg text-blue-900 tracking-tight">Medicare Enterprise</span>
-        </div>
+        <MediCareLogo size="sm" subtitle="SUPPLY INTEGRITY" />
         <div className="flex items-center gap-4 text-gray-500">
           <button type="button" className="hover:text-blue-600 transition-colors"><Shield size={18} /></button>
           <button type="button" className="hover:text-blue-600 transition-colors"><HelpCircle size={18} /></button>
@@ -90,13 +87,11 @@ const Login = () => {
           <div className="hidden md:block" />
           
           <div className="max-w-md space-y-6 my-auto flex flex-col items-center">
-            {/* Blue microscope logo box */}
-            <div className="p-5 bg-blue-100 rounded-2xl text-blue-600 flex items-center justify-center w-20 h-20 shadow-sm border border-blue-200/50">
-              <Microscope size={40} />
-            </div>
+            {/* MediCare shield brand icon */}
+            <MediCareIcon size={72} className="mb-1" />
             
             <h1 className="text-3xl md:text-4xl font-extrabold text-blue-950 tracking-tight leading-tight whitespace-pre-line">
-              {"Medicare:\nLogin Portal"}
+              {"MediCare:\nLogin Portal"}
             </h1>
             
             <p className="text-sm md:text-base text-gray-600 leading-relaxed font-normal">

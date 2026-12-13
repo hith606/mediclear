@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { api } from '../services/api';
-import { ShieldCheck, User, Mail, Lock } from 'lucide-react';
+import MediCareLogo from '../components/MediCareLogo';
+import { User, Mail, Lock } from 'lucide-react';
 
 const ResetPassword = () => {
   const navigate = useNavigate();
@@ -42,10 +43,7 @@ const ResetPassword = () => {
     <div className="min-h-screen bg-[#f4f6fc] flex flex-col font-sans text-slate-800 select-none">
       {/* Header Bar */}
       <header className="h-16 border-b border-slate-200/80 px-6 md:px-12 flex items-center justify-between bg-white z-20 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="text-blue-600" size={22} />
-          <span className="font-extrabold text-base text-blue-600 tracking-wide font-sans">MediCare Enterprise</span>
-        </div>
+        <MediCareLogo size="sm" subtitle="SUPPLY INTEGRITY" />
         <Link
           to="/login"
           className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold px-5 py-2.5 rounded-lg transition-all shadow-sm shadow-blue-500/10"
